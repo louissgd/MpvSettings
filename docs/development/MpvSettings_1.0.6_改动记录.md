@@ -188,6 +188,6 @@ setting.exe 的 `HdrSupported = DetectHdrSupported()`（枚举活动显示器有
 - `Services/ConfigLocator.cs` 加 `DolbyVisionConf`；`Services/BackupService.cs` 受管文件 11 → 12，备份/迁移带上兜底文件。
 - `Services/DefaultProfile.cs`：`EnsureFixedAssets` 增加 dolby 整文件重写 + `include=~~/dolby-vision.conf` 只补缺（照 cover-art 的规则）。
 - 验证基准 `_verify/stage2_verify.py` 同步：baseline `HwdecIndex=3`、变异值改 `d3d11va-copy`（`auto-copy` 已在预设内）、自定义索引 6；顺带修两条历史遗留断言（con=6 才是 0.8 档；`mode=tonemap` 时色调档位按设计强制归 0）。
-- **三处 EXE 同版本**：`publish/`、`<安装根>\MediaPlayer\mpv\`、`<项目根>\12.mpv\` MD5 均 `616aba3bf5da7bf8b1e3e002d50da9ed`。
+- **三处 EXE 同版本**：`publish/`、`<安装根>\MediaPlayer\mpv\`、`12.mpv\` MD5 均 `616aba3bf5da7bf8b1e3e002d50da9ed`。
 - **模板同步**：`12.mpv\portable_config\mpv.conf` 写 `hwdec=d3d11va` + dolby include，新增 `dolby-vision.conf`；字幕字体保留跨机器静态默认（微软雅黑/48），由 `--default` 在本机探测后升级成 STKaiti/52，与生产态一致。
 - 复验：`stage2_verify.py` 94 项全部通过；`--default --dry-run` 在生产目录只提示 cover-art.conf 整文件重写（版本历史遗留），不再产生任何硬解键改动。
