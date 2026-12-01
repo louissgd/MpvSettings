@@ -137,6 +137,17 @@ public static class WritePlanBuilder
         Put(MpvLabel, mpvPath, m, "deinterlace", d.Deinterlace ? "auto" : "no", "Deinterlace");
         Put(MpvLabel, mpvPath, m, "loop-file", d.LoopFile ? "inf" : "no", "LoopFile");
         Put(MpvLabel, mpvPath, m, "save-position-on-quit", YesNo(d.SavePosition), "SavePosition");
+        // 1.1.0：跳过 DVD/蓝光原盘菜单。写的是 mpv.conf 的全局 disc-menu（缺键补齐）：
+        // 该键只被 stream_dvdnav / stream_bluray 读取，普通视频不受影响，所以不需要
+        // 再维护按扩展名匹配的 profile。含 JAR 的蓝光由 mpv 侧按 bdj_detected 强制跳菜单，
+        // 这里写 yes 也不会让它进菜单（本构建不带 BD-J 运行时）。
+        PutOrFill(MpvLabel, mpvPath, m, "disc-menu", d.SkipDiscMenu ? "no" : "yes", "SkipDiscMenu");
+        // 老配置的残留防护：1.1.0 之前的模板用 [ifo-menu] / [bd-menu] 两个 profile 段
+        // 把 disc-menu 拉到 yes。留着它们会让上面这个键失效（profile 后应用，覆盖全局值），
+        // 所以检测到就提示——不自动删段（mpv.conf 是用户可编辑文件，越权删段风险更大）。
+        if (m.RawText.Contains("[bd-menu]") || m.RawText.Contains("[ifo-menu]"))
+            plan.Warnings.Add("mpv.conf 里还留着旧版 [ifo-menu] / [bd-menu] 段，它们会把 disc-menu 拉回 yes，" +
+                              "「跳过原盘菜单」开关可能不生效；建议删掉这两个段（新版模板已不含）");
         Put(MpvLabel, mpvPath, m, "subs-match-os-language", YesNo(d.SubsMatchOsLanguage), "SubsMatchOsLanguage");
         Put(MpvLabel, mpvPath, m, "subs-fallback-forced", YesNo(d.SubsFallbackForced), "SubsFallbackForced");
 

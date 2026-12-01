@@ -198,7 +198,7 @@ public sealed class DraftBaseline
     public static readonly string[] ManagedProps =
     {
         // 页 A
-        "HwdecIndex", "HwdecCustom", "Deinterlace", "LoopFile", "SavePosition",
+        "HwdecIndex", "HwdecCustom", "Deinterlace", "LoopFile", "SavePosition", "SkipDiscMenu",
         "SubsMatchOsLanguage", "SubsFallbackForced", "SubAutoReload", "OsdProgress", "CoverOriginal", "CoverMax",
         "NoArtUi", "FitRatio", "AllowMultiInstance",
         // 页 A 弹窗「字幕样式」（只写 SRT 等纯文本；sub-ass-override=no 保护 ASS/SUP）
