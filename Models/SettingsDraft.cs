@@ -89,6 +89,13 @@ public sealed class SettingsDraft : ObservableObject
     // ---------------- 页 A · 播放 ----------------
     private int _hwdecIndex; private bool _hwdecCustom; private string[] _hwdecOptions = HwdecLabels;
     private bool _deinterlace = true, _loopFile = true, _savePosition, _subsMatchOsLanguage = true, _subsFallbackForced;
+    // 1.1.0：跳过 DVD/蓝光原盘菜单，直接播正片（mpv.conf: disc-menu）。
+    // 本来靠 mpv.conf 的 [ifo-menu] / [bd-menu] 两个 profile-cond 按扩展名打开菜单；
+    // 1.1.0 改成单一全局键 disc-menu=yes/no：该键只对 dvdnav / bluray 流生效，
+    // 普通视频完全不受影响，一个开关就能覆盖 IFO / index.bdmv / dvd:// / ISO 四种入口。
+    // 出厂默认「关」= 显示菜单（与 DVD/蓝光播放机一致）；打开则写 disc-menu=no。
+    // 含 JAR 的蓝光（BD-J）不归这个键管：mpv 打开时按盘面 bdj_detected 一律直接播正片。
+    private bool _skipDiscMenu;
     // 外挂字幕改动后自动重读（script-opts/MyMPC.conf: sub_autoreload）。
     // 本包出厂默认开；mpv 原生不监视字幕文件，靠 MyMPC_ui.lua 轮询 mtime+size 触发 sub-reload。
     private bool _subAutoReload = true;
@@ -213,6 +220,8 @@ public sealed class SettingsDraft : ObservableObject
     public bool Deinterlace { get => _deinterlace; set => Set(ref _deinterlace, value); }
     public bool LoopFile { get => _loopFile; set => Set(ref _loopFile, value); }
     public bool SavePosition { get => _savePosition; set => Set(ref _savePosition, value); }
+    /// <summary>跳过 DVD/蓝光原盘菜单，直接播正片。mpv.conf: disc-menu，默认关（=显示菜单）。</summary>
+    public bool SkipDiscMenu { get => _skipDiscMenu; set => Set(ref _skipDiscMenu, value); }
     public bool SubsMatchOsLanguage { get => _subsMatchOsLanguage; set => Set(ref _subsMatchOsLanguage, value); }
     public bool SubsFallbackForced { get => _subsFallbackForced; set => Set(ref _subsFallbackForced, value); }
     /// <summary>外挂字幕文件被修改后自动重读。script-opts/MyMPC.conf: sub_autoreload，默认开。</summary>
@@ -615,6 +624,10 @@ public sealed class SettingsDraft : ObservableObject
         Deinterlace = ParseBool(m.Get("deinterlace", "yes"), true);
         LoopFile = m.Get("loop-file", "inf") == "inf";
         SavePosition = ParseBool(m.Get("save-position-on-quit", "no"), false);
+        // 1.1.0：缺键按本包出厂默认「显示菜单」（yes）。老配置里 disc-menu 只出现在
+        // [ifo-menu] / [bd-menu] 两个 profile 段里，ConfFile 解析会取到那段的值（yes），
+        // 所以升级后这里同样反推出「不跳过」，不会让开关突然变开。
+        SkipDiscMenu = !ParseBool(m.Get("disc-menu", "yes"), true);
         SubsMatchOsLanguage = ParseBool(m.Get("subs-match-os-language", "yes"), true);
         SubsFallbackForced = ParseBool(m.Get("subs-fallback-forced", "no"), false);
 
@@ -796,7 +809,7 @@ public sealed class SettingsDraft : ObservableObject
     private void SetPlaybackDefaults()
     {
         HwdecOptions = HwdecLabels; HwdecCustom = false; HwdecIndex = 3; // d3d11va 零拷贝
-        Deinterlace = true; LoopFile = true; SavePosition = false;
+        Deinterlace = true; LoopFile = true; SavePosition = false; SkipDiscMenu = false;
         SubsMatchOsLanguage = true; SubsFallbackForced = false; SubAutoReload = true; OsdProgress = true;
         SubFont = "Microsoft YaHei"; SubColor = "#FFFFFFFF";
         SubFontSize = 48; SubLineSpacing = 0; SubBold = false; SubItalic = false;
