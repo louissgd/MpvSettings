@@ -141,7 +141,7 @@ public static class DefaultProfile
         foreach (var f in plan.Files)
             f.Changes.RemoveAll(c => c.Transform is null && !c.Append && !c.Remove
                                      && string.Equals(c.From, c.To, StringComparison.Ordinal));
-        plan.Files.RemoveAll(f => f.Changes.Count == 0 && !f.IsWholeFile && !f.IsInputFile);
+        plan.Files.RemoveAll(f => f.Changes.Count == 0 && !f.IsWholeFile && !f.IsDeletion && !f.IsInputFile);
         plan.Warnings.RemoveAll(w => w.Contains("非预设值（") || w.Contains("本次未写入"));
     }
 

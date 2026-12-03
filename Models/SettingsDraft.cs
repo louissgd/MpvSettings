@@ -103,6 +103,11 @@ public sealed class SettingsDraft : ObservableObject
     // 移植自 mpv-lazy/uosc 的 progress 视觉：窗口与全屏都显示一条贴顶细线 + 移动游标。
     // 默认开（本包出厂值）；缺键时按开处理，写盘显式补键。纯音频无封面时跳过（信息窗自带进度条）。
     private bool _osdProgress = true;
+    // 1.1.0：OSC 样式开关。true = 用本包改版 ModernX（scripts\osc.lua + osc=no，默认）；
+    // false = 删除该用户脚本并写 osc=yes，回到 mpv 内置 OSC。
+    // 反推以脚本文件是否存在为准：mpv 只要发现用户脚本同名 osc.lua，内置 OSC 就不会加载，
+    // 所以单看 mpv.conf 的 osc= 会误判实际界面。
+    private bool _customOsc = true;
     // 1.0.8 起封面口径（对齐 MPC-HC）：
     //   打开音频 → 窗口按封面原始尺寸（100%）打开，超过「封面窗口上限」才缩
     //   拖动边框 → 封面随窗口等比缩放（video-unscaled=no），只保比例、不锁窗口比例
@@ -228,6 +233,8 @@ public sealed class SettingsDraft : ObservableObject
     public bool SubAutoReload { get => _subAutoReload; set => Set(ref _subAutoReload, value); }
     /// <summary>顶部细横线进度条。script-opts/MyMPC.conf: osd_progress，默认开。</summary>
     public bool OsdProgress { get => _osdProgress; set => Set(ref _osdProgress, value); }
+    /// <summary>改版 OSC（ModernX）。默认开；关闭时回到 mpv 内置 OSC。</summary>
+    public bool CustomOsc { get => _customOsc; set => Set(ref _customOsc, value); }
     public bool CoverOriginal { get => _coverOriginal; set => Set(ref _coverOriginal, value); }
     public double CoverMax { get => _coverMax; set => Set(ref _coverMax, value); }
     public bool NoArtUi { get => _noArtUi; set => Set(ref _noArtUi, value); }
@@ -656,6 +663,8 @@ public sealed class SettingsDraft : ObservableObject
         SubAutoReload = !string.Equals(o.Get("sub_autoreload", "yes"), "no", StringComparison.OrdinalIgnoreCase);
         // 顶部进度条：只有显式写 osd_progress=no 才算关闭；缺键按出厂默认「开启」
         OsdProgress = !string.Equals(o.Get("osd_progress", "yes"), "no", StringComparison.OrdinalIgnoreCase);
+        // 1.1.0：脚本存在即改版 OSC 生效（用户脚本同名 osc.lua 会压过 mpv 内置脚本）。
+        CustomOsc = File.Exists(s.Locator.OscLua);
 
         // 只有显式写 no_art_ui=no 才算用户关闭；文件未创建按出厂默认「开启」
         NoArtUi = !string.Equals(o.Get("no_art_ui", "yes"), "no", StringComparison.OrdinalIgnoreCase);
@@ -810,7 +819,7 @@ public sealed class SettingsDraft : ObservableObject
     {
         HwdecOptions = HwdecLabels; HwdecCustom = false; HwdecIndex = 3; // d3d11va 零拷贝
         Deinterlace = true; LoopFile = true; SavePosition = false; SkipDiscMenu = false;
-        SubsMatchOsLanguage = true; SubsFallbackForced = false; SubAutoReload = true; OsdProgress = true;
+        SubsMatchOsLanguage = true; SubsFallbackForced = false; SubAutoReload = true; OsdProgress = true; CustomOsc = true;
         SubFont = "Microsoft YaHei"; SubColor = "#FFFFFFFF";
         SubFontSize = 48; SubLineSpacing = 0; SubBold = false; SubItalic = false;
         SubOutlineSize = 1; SubShadowOffset = 0; SubMarginX = 19; SubMarginY = 34;

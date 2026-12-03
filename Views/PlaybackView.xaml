@@ -27,6 +27,9 @@
                 <controls:OptionRow Title="底部进度条" Description="播放时在窗口底部显示一条细横线游标（透明轨道），随进度移动；窗口与全屏都显示。纯音频无封面时由信息窗自己显示进度">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding OsdProgress, Mode=TwoWay}" />
                 </controls:OptionRow>
+                <controls:OptionRow Title="使用改版 OSC" Description="默认开启。改版使用 ModernX 控制条：音轨/字幕显示 AUD / SUB，信息按钮打开右键菜单里的「媒体属性」。关闭则删除改版脚本，回到 mpv 原生控制条。改动需重启播放器生效">
+                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding CustomOsc, Mode=TwoWay}" />
+                </controls:OptionRow>
             </StackPanel>
         </controls:SettingCard>
 

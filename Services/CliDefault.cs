@@ -107,6 +107,7 @@ public static class CliDefault
     {
         foreach (var f in plan.Files)
         {
+            if (f.IsDeletion) Console.WriteLine($"  {f.Label}：删除文件");
             if (f.IsWholeFile) Console.WriteLine($"  {f.Label}：整文件重写（{f.WholeFileKind}）");
             foreach (var c in f.Changes) Console.WriteLine($"  {f.Label} · {c.Key}  {c.DisplayFrom} → {c.DisplayTo}");
             foreach (var e in f.InputEdits) Console.WriteLine($"  {f.Label} · {e.Action}  {e.DisplayOld} → {e.DisplayNew}");

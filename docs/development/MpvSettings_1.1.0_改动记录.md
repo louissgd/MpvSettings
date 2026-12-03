@@ -148,3 +148,59 @@ mpv 源码侧（不在本仓库）：
    mkv/mp4 等普通文件不受任何影响，可以放心开着。
 4. **右键菜单里的「DVD/蓝光菜单 → 播放正片」**（`script-binding mympc_menu/play-main`）
    是播放中临时回正片，与这个开关是两件事，互不干扰。
+
+---
+
+## 八、OSC 样式开关（2026-12-03 并入 1.1.0，不升版）
+
+播放页新增「使用改版 OSC」开关，默认开。
+
+| 开关 | 行为 |
+|---|---|
+| 开（出厂默认） | 写 `osc=no`，把内嵌 `Assets/osc.lua`（ModernX 本地补丁：AUD/SUB、媒体属性按钮、标题字号/截断放宽）和 `Assets/osc.conf`（`font=Arial`）整文件写回 `scripts/osc.lua` / `script-opts/osc.conf` |
+| 关 | 写 `osc=yes`，删除 `scripts/osc.lua` 与 `script-opts/osc.conf`，回到 mpv 内置 OSC |
+
+关键判据：反推以 `scripts/osc.lua` 是否存在为准。mpv 只要发现同名用户脚本，
+内置 OSC 根本不会加载，单看 `mpv.conf` 的 `osc=` 会误判实际界面。
+
+### 8.1 文件改动清单
+
+| 文件 | 改动 |
+|---|---|
+| `MpvSettings.csproj` | 新增内嵌资源 `Assets/osc.lua` / `Assets/osc.conf`；版本号不动，仍 1.1.0 |
+| `Assets/osc.lua` | ModernX 本地补丁（AUD/SUB、`open-mediainfo`、`osc-show`/`osc-hide` 兼容、标题 `\fs19`、maxchars 除数 12） |
+| `Assets/osc.conf` | `font=Arial` |
+| `Models/SettingsDraft.cs` | 新增 `_customOsc` / `CustomOsc`；`LoadFrom()` 按脚本文件存在反推；`SetPlaybackDefaults()` 归 true |
+| `Models/WritePlan.cs` | `ManagedProps` 登记 `CustomOsc`；`FilePlan` 增加 `DeleteFile`，计划支持事务性删文件 |
+| `Services/ConfigLocator.cs` | 增加 `OscLua` / `OscConf` 两个路径 |
+| `Services/WritePlanBuilder.cs` | 页 A 写 `osc=no/yes`；按需整文件写回或删除两个 OSC 资产 |
+| `Services/ConfWriter.cs` | 支持删除文件与回滚（删前留原字节，失败原子写回） |
+| `Services/CliDefault.cs` | `--dump-plan` 打印删除项 |
+| `Services/DefaultProfile.cs` | `TrimPlan()` 不误删删除项 |
+| `Views/PlaybackView.xaml` | 「播放」卡片新增「使用改版 OSC」开关 |
+| `docs/功能说明.md` | 播放页配置表新增该开关 |
+| 两个 `mpv.conf` | 无需改：出厂态本来就是 `osc=no` |
+
+### 8.2 验证（临时配置目录 `<工作目录>/temp_cfg`，未碰生产配置）
+
+1. GUI 截图：`--shot-page=播放 --shot-size=1000x900` 显示「使用改版 OSC」开关，默认开。
+2. `--default --dry-run`：计划包含 `scripts\osc.lua` / `script-opts\osc.conf` 两个整文件重写。
+3. 切原生：`--apply-patch={"CustomOsc":false}` → `osc  no → yes`，两个 OSC 文件删除，结果 `已写入 3 个文件（删除 2 个文件 · 1 个键）`。
+4. 切回改版：`--apply-patch={"CustomOsc":true}` → `osc  yes → no`，两个 OSC 文件重建，结果 `已写入 3 个文件（2 个整文件重写 · 1 个键）`。
+5. 真实 mpv 截图：改版态显示 `AUD` / `SUB` 与 info 图标；原生态显示 mpv 内置控制条（无 AUD/SUB）。
+6. 新 EXE 内可 grep 到 `MpvSettings.osc.lua` / `MpvSettings.osc.conf` / `font=Arial`，确认资源已进包。
+
+### 8.3 产物
+
+| 产物 | 值 |
+|---|---|
+| `MpvSettings.exe` | `622,294 B` / md5 `27f007397a237f8dcc205740873be9c4`（publish / 发布包 / 安装目录三处一致） |
+| 版本信息 | 仍为 `FileVersion=1.1.0.0`、`ProductVersion=1.1.0` |
+
+备份：`<备份目录>`（publish / 发布包 / 安装目录三份旧 EXE）。
+
+### 8.4 注意
+
+- 这是 1.1.0 内的增量改动，不升版、不新建改动记录、不打新 tag。
+- 切回原生时字体文件和许可文件留在 `fonts/`，不影响播放；它们只是不再被 OSC 脚本引用。
+- `osc-hide` / `osc-show` 已在改版脚本中补注册，旧调用不需要改。

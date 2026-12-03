@@ -37,6 +37,9 @@
     <EmbeddedResource Include="Assets\dolby-vision.conf" LogicalName="MpvSettings.dolby-vision.conf" />
     <!-- 1.0.7：n*m 缩略图脚本，作为定版资产从 EXE 内嵌资源写回（恢复默认/导入都要用最新脚本）。 -->
     <EmbeddedResource Include="Assets\thumbnails.lua" LogicalName="MpvSettings.thumbnails.lua" />
+    <!-- 1.1.0：改版 OSC 脚本与选项。恢复默认 / 导入要把它们从 EXE 写回；切回原生 OSC 时删除。 -->
+    <EmbeddedResource Include="Assets\osc.lua" LogicalName="MpvSettings.osc.lua" />
+    <EmbeddedResource Include="Assets\osc.conf" LogicalName="MpvSettings.osc.conf" />
   </ItemGroup>
 
 </Project>

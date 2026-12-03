@@ -79,6 +79,12 @@ public sealed class FilePlan
     /// </summary>
     public string NewContent { get; set; }
 
+    /// <summary>
+    /// 删除这个文件，而不是写内容。只给切回原生 OSC 时的 scripts\osc.lua / script-opts\osc.conf 用：
+    /// 用户脚本只要同名存在就会压过 mpv 内置 OSC，必须真删掉，写空文件没用。
+    /// </summary>
+    public bool DeleteFile { get; set; }
+
     /// <summary>写入时该文件是否尚不存在（新建）。由 Build 依据快照填写，供明细文案使用。</summary>
     public bool IsCreate { get; set; }
 
@@ -92,6 +98,7 @@ public sealed class FilePlan
     public List<InputEdit> InputEdits { get; } = new();
 
     public bool IsWholeFile => NewContent is not null;
+    public bool IsDeletion => DeleteFile;
     public bool IsInputFile => InputEdits.Count > 0;
 }
 
@@ -128,13 +135,15 @@ public sealed class WritePlan
 
     /// <summary>配置文件里要写的键数（不含注册表、不含整文件重写、不含 input.conf 改键）。</summary>
     public int KeyCount => Files.Sum(f => f.Changes.Count);
-    public int FileCount => Files.Count(f => f.Changes.Count > 0 || f.IsWholeFile || f.IsInputFile);
+    public int FileCount => Files.Count(f => f.Changes.Count > 0 || f.IsWholeFile || f.IsDeletion || f.IsInputFile);
 
-    /// <summary>整文件重写的文件数（目前只有 cover-art.conf）。</summary>
+    /// <summary>整文件重写的文件数（cover-art.conf / 改版 OSC 资产）。</summary>
     public int WholeFileCount => Files.Count(f => f.IsWholeFile);
+    /// <summary>切回原生 OSC 时要删除的用户脚本数。</summary>
+    public int DeleteCount => Files.Count(f => f.IsDeletion);
     public int InputEditCount => Files.Sum(f => f.InputEdits.Count);
     public int RegistryCount => Registry.Changes.Count;
-    public bool HasChanges => KeyCount > 0 || WholeFileCount > 0 || InputEditCount > 0 || RegistryCount > 0;
+    public bool HasChanges => KeyCount > 0 || WholeFileCount > 0 || DeleteCount > 0 || InputEditCount > 0 || RegistryCount > 0;
     public bool CanApply => Blockers.Count == 0;
 
     public string Summary
@@ -143,6 +152,7 @@ public sealed class WritePlan
         {
             var parts = new List<string>();
             if (WholeFileCount > 0) parts.Add($"{WholeFileCount} 个文件整文件重写");
+            if (DeleteCount > 0) parts.Add($"删除 {DeleteCount} 个文件");
             if (KeyCount > 0) parts.Add($"{Files.Count(f => f.Changes.Count > 0)} 个文件 / {KeyCount} 个键");
             if (InputEditCount > 0) parts.Add($"input.conf {InputEditCount} 处改键");
             if (RegistryCount > 0) parts.Add($"注册表 {RegistryCount} 项");
@@ -199,7 +209,7 @@ public sealed class DraftBaseline
     {
         // 页 A
         "HwdecIndex", "HwdecCustom", "Deinterlace", "LoopFile", "SavePosition", "SkipDiscMenu",
-        "SubsMatchOsLanguage", "SubsFallbackForced", "SubAutoReload", "OsdProgress", "CoverOriginal", "CoverMax",
+        "SubsMatchOsLanguage", "SubsFallbackForced", "SubAutoReload", "OsdProgress", "CustomOsc", "CoverOriginal", "CoverMax",
         "NoArtUi", "FitRatio", "AllowMultiInstance",
         // 页 A 弹窗「字幕样式」（只写 SRT 等纯文本；sub-ass-override=no 保护 ASS/SUP）
         "SubFont", "SubColor", "SubFontSize", "SubLineSpacing", "SubBold", "SubItalic",
