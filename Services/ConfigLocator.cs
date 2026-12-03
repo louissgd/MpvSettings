@@ -71,6 +71,10 @@ public sealed class ConfigLocator
     /// <summary>阶段 ⑧b 起由 EXE 独占生成：右键「选项」→ 拉起本 EXE，路径解析在 Lua 里做。</summary>
     public string MpvSettingsLua => Join("scripts", "mpv-settings.lua");
 
+    /// <summary>1.1.0：改版 OSC（ModernX）脚本与选项；切回原生 OSC 时由 EXE 删除。</summary>
+    public string OscLua => Join("scripts", "osc.lua");
+    public string OscConf => Join("script-opts", "osc.conf");
+
     /// <summary>BassMax 原厂面板（DShow 滤镜自带的属性页）。找不到就禁用逃生口按钮，不猜路径。</summary>
     public string BassMaxPanel
     {

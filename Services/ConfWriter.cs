@@ -45,6 +45,9 @@ public static class ConfWriter
         public byte[] Original;
         public byte[] NewBytes;
         public List<KeyChange> Changes;
+
+        /// <summary>true = 这一步是删文件，回滚时要把 Original 写回去。</summary>
+        public bool Delete;
     }
 
     public static WriteResult Apply(WritePlan plan, ConfWriterOptions opt = null)
@@ -88,8 +91,23 @@ public static class ConfWriter
         var pending = new List<Pending>();
         try
         {
-            foreach (var file in plan.Files.OrderBy(f => f.IsWholeFile ? 0 : 1))
+            foreach (var file in plan.Files.OrderBy(f => f.IsWholeFile || f.IsDeletion ? 0 : 1))
             {
+                // ---- 删除文件（1.1.0：切回原生 OSC 时删用户脚本）----
+                if (file.IsDeletion)
+                {
+                    if (!File.Exists(file.Path)) continue;
+                    byte[] original = File.ReadAllBytes(file.Path);
+                    pending.Add(new Pending
+                    {
+                        Path = file.Path, Label = file.Label,
+                        Original = original, Delete = true,
+                        Changes = new List<KeyChange>(),
+                    });
+                    result.Details.Add($"{file.Label} · 删除文件");
+                    continue;
+                }
+
                 if (file.IsWholeFile)
                 {
                     byte[] bytes = new UTF8Encoding(false).GetBytes(file.NewContent);
@@ -226,6 +244,14 @@ public static class ConfWriter
         {
             foreach (var p in pending)
             {
+                if (p.Delete)
+                {
+                    File.Delete(p.Path);
+                    written.Add(p);
+                    result.FilesWritten++;
+                    continue;
+                }
+
                 string dir = Path.GetDirectoryName(p.Path);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
@@ -245,6 +271,7 @@ public static class ConfWriter
             {
                 var seg = new List<string>();
                 if (plan.WholeFileCount > 0) seg.Add($"{plan.WholeFileCount} 个整文件重写");
+                if (plan.DeleteCount > 0) seg.Add($"删除 {plan.DeleteCount} 个文件");
                 if (result.KeysWritten > 0) seg.Add($"{result.KeysWritten} 个键");
                 parts.Add($"已写入 {result.FilesWritten} 个文件" +
                           (seg.Count > 0 ? "（" + string.Join(" · ", seg) + "）" : string.Empty));

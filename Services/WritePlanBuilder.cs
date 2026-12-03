@@ -30,6 +30,8 @@ public static class WritePlanBuilder
     private const string LuaLabel = "scripts\\MyMPC_ui.lua";
     private const string ThumbLabel = "script-opts\\thumbnails.conf";
     private const string ThumbLuaLabel = "scripts\\thumbnails.lua";
+    private const string OscLuaLabel = "scripts\\osc.lua";
+    private const string OscConfLabel = "script-opts\\osc.conf";
 
     /// <summary>单实例命名管道。必须与 MyMPC_ui.lua 的 pipe_name 默认值一致。</summary>
     private const string PipeName = "MyMPC_mpv";
@@ -124,6 +126,15 @@ public static class WritePlanBuilder
                 });
         }
 
+        // 1.1.0：把改版 OSC 资产整文件写回。与 thumbnails.lua 同一套手法，
+        // 不逐行 diff——用户脚本被改坏过就直接覆盖回出厂内容。
+        void AddOscAsset(string label, string path, string content, string kind)
+        {
+            var f = plan.For(label, path);
+            f.NewContent = content;
+            f.WholeFileKind = kind;
+        }
+
         // ==================== 页 A · 播放（mpv.conf） ====================
         int hw = d.HwdecIndex;
         if (baseline.Changed(d, "HwdecIndex", "HwdecCustom") && !Guarded(d, baseline, plan, "HwdecCustom", "hwdec"))
@@ -150,6 +161,29 @@ public static class WritePlanBuilder
                               "「跳过原盘菜单」开关可能不生效；建议删掉这两个段（新版模板已不含）");
         Put(MpvLabel, mpvPath, m, "subs-match-os-language", YesNo(d.SubsMatchOsLanguage), "SubsMatchOsLanguage");
         Put(MpvLabel, mpvPath, m, "subs-fallback-forced", YesNo(d.SubsFallbackForced), "SubsFallbackForced");
+
+        // 1.1.0：OSC 样式。改版靠用户脚本 scripts\osc.lua 覆盖 mpv 内置 OSC，
+        // 所以必须同时管住两处：mpv.conf 的 osc= 和这个脚本文件本身。
+        // 只写 osc=yes 而不删脚本是无效的——mpv 发现同名用户脚本就不会加载内置 OSC。
+        PutOrFill(MpvLabel, mpvPath, m, "osc", d.CustomOsc ? "no" : "yes", "CustomOsc");
+        if (d.CustomOsc)
+        {
+            // 已开启且文件都在时不制造整文件重写条目；缺文件、刚从原生切回来、
+            // 或恢复默认/导入（ForceAll）时把 EXE 里的出厂版写回。
+            if (baseline.Changed(d, "CustomOsc") ||
+                !File.Exists(s.Locator.OscLua) || !File.Exists(s.Locator.OscConf))
+            {
+                AddOscAsset(OscLuaLabel, s.Locator.OscLua, OscLuaSource(), "OSC 脚本");
+                AddOscAsset(OscConfLabel, s.Locator.OscConf, OscConfSource(), "OSC 选项");
+            }
+        }
+        else if (File.Exists(s.Locator.OscLua) || File.Exists(s.Locator.OscConf))
+        {
+            // 切回原生：两个文件都必须删。osc.conf 留着会被内置 OSC 当自己的选项读，
+            // 可能出现 unknown key；脚本留着更是直接压掉内置 OSC。
+            plan.For(OscLuaLabel, s.Locator.OscLua).DeleteFile = true;
+            plan.For(OscConfLabel, s.Locator.OscConf).DeleteFile = true;
+        }
 
         // ---- 页 A 弹窗「字幕默认样式」：整组写（缺键补齐，保证面板显示 = 实际生效） ----
         // 只作用于 SRT 等纯文本（converted）；sub-ass-override=no 时 ASS/SSA 与 SUP 位图不受影响。
@@ -730,6 +764,32 @@ public static class WritePlanBuilder
 
     private static string _lua;
     private static string _thumbLua;
+    private static string _oscLua;
+    private static string _oscConf;
+
+    /// <summary>1.1.0：内嵌的改版 OSC 脚本（ModernX 本地补丁）。</summary>
+    private static string OscLuaSource()
+    {
+        if (_oscLua is not null) return _oscLua;
+        var asm = typeof(WritePlanBuilder).Assembly;
+        using var st = asm.GetManifestResourceStream("MpvSettings.osc.lua")
+            ?? throw new InvalidOperationException("内嵌的 osc.lua 丢失（打包问题），拒绝写空脚本");
+        using var sr = new StreamReader(st, Encoding.UTF8);
+        _oscLua = sr.ReadToEnd().Replace("\r\n", "\n").TrimEnd('\n') + "\n";
+        return _oscLua;
+    }
+
+    /// <summary>1.1.0：改版 OSC 的选项（font=Arial；CJK 标题与 AUD/SUB 共用）。</summary>
+    private static string OscConfSource()
+    {
+        if (_oscConf is not null) return _oscConf;
+        var asm = typeof(WritePlanBuilder).Assembly;
+        using var st = asm.GetManifestResourceStream("MpvSettings.osc.conf")
+            ?? throw new InvalidOperationException("内嵌的 osc.conf 丢失（打包问题），拒绝写空配置");
+        using var sr = new StreamReader(st, Encoding.UTF8);
+        _oscConf = sr.ReadToEnd().Replace("\r\n", "\n").TrimEnd('\n') + "\n";
+        return _oscConf;
+    }
 
     /// <summary>1.0.7：内嵌的 scripts\thumbnails.lua，整文件写回（同 MyMPC_ui.lua 手法）。</summary>
     private static string ThumbnailsLuaSource()
