@@ -540,6 +540,9 @@ public sealed class SettingsDraft : ObservableObject
     #endregion
 
     #region 只读状态
+    /// <summary>关于页标题：与标题栏同源（程序集 InformationalVersion），不手写。</summary>
+    public string VersionText => AppInfo.VersionLabel;
+
     public bool SpdifActive { get => _spdifActive; set => Set(ref _spdifActive, value); }
     public string SpdifText { get => _spdifText; set => Set(ref _spdifText, value); }
     public string BassMaxRegStatus { get => _bassMaxRegStatus; set => Set(ref _bassMaxRegStatus, value); }
