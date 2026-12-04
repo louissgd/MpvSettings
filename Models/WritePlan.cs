@@ -80,8 +80,10 @@ public sealed class FilePlan
     public string NewContent { get; set; }
 
     /// <summary>
-    /// 删除这个文件，而不是写内容。只给切回原生 OSC 时的 scripts\osc.lua / script-opts\osc.conf 用：
+    /// 删除这个文件，而不是写内容。只给切回原生 OSC 时的 scripts\osc.lua 用：
     /// 用户脚本只要同名存在就会压过 mpv 内置 OSC，必须真删掉，写空文件没用。
+    /// 同目录的 script-opts\osc.conf 不删——内置 OSC 要读它的 menu_mbtn_left_command，
+    /// 走 NewContent 整文件还原成原生内容。
     /// </summary>
     public bool DeleteFile { get; set; }
 
