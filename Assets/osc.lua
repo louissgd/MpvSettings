@@ -487,6 +487,252 @@ end
 -- Tracklist Management
 --
 
+--
+-- 语言代码翻译
+--
+-- mpv 的 track.lang 就是文件里的 ISO 标签（en-US / zh-Hans-CN / chi …），原样显示
+-- 是一串代码。这里先整串查表；查不到就把 '-' 当分隔符拆开，逐段翻译再拼成
+-- 「语言(地区)」。任何一段没把握就原样返回代码，不猜。
+--
+-- 语言名以 MediaInfo 的 Language_* 中文译名为准，覆盖 ISO 639-1 全集；
+-- 另收 mkv 常见的三字母 ISO 639-2 码与几个已废弃的旧码作别名。
+-- 注意两处易错：tl 是塔加洛语（Tagalog，仍有效），fil 才是菲律宾语（Filipino）；
+-- in 是 Indonesian 的旧码（今 id），不是「印度」——印度只在 en-IN 这类地区段成立。
+local lang_full = {
+    -- 中文相关：整串命中，不参与拆段
+    ['zh'] = '中文',
+    ['zh-hans'] = '简体中文',
+    ['zh-hant'] = '繁体中文',
+    ['zh-cn'] = '简体中文(中国)',
+    ['zh-hans-cn'] = '简体中文(中国)',
+    ['zh-sg'] = '简体中文(新加坡)',
+    ['zh-hans-sg'] = '简体中文(新加坡)',
+    ['zh-tw'] = '繁体中文(台湾)',
+    ['zh-hant-tw'] = '繁体中文(台湾)',
+    ['zh-hk'] = '繁体中文(香港)',
+    ['zh-hant-hk'] = '繁体中文(香港)',
+    ['zh-mo'] = '繁体中文(澳门)',
+    ['zh-hant-mo'] = '繁体中文(澳门)',
+    ['zh-yue'] = '粤语',
+    ['zh-cmn'] = '中文普通话',
+    -- 英语与常见带地区写法
+    ['en-us'] = '英语(美国)',
+    ['en-gb'] = '英语(英国)',
+    ['en-ie'] = '英语(爱尔兰)',
+    ['en-ca'] = '英语(加拿大)',
+    ['en-au'] = '英语(澳大利亚)',
+    ['en-nz'] = '英语(新西兰)',
+    ['en-sg'] = '英语(新加坡)',
+    ['en-za'] = '英语(南非)',
+    ['en-in'] = '英语(印度)',
+    -- 西班牙语
+    ['es-419'] = '西班牙语(拉丁美洲)',
+    ['es-es'] = '西班牙语(西班牙)',
+    ['es-us'] = '西班牙语(美国)',
+    ['es-mx'] = '西班牙语(墨西哥)',
+    ['es-ar'] = '西班牙语(阿根廷)',
+    ['es-cl'] = '西班牙语(智利)',
+    ['es-co'] = '西班牙语(哥伦比亚)',
+    ['es-pe'] = '西班牙语(秘鲁)',
+    -- 法语
+    ['fr-fr'] = '法语(法国)',
+    ['fr-ca'] = '法语(加拿大)',
+    ['fr-be'] = '法语(比利时)',
+    ['fr-ch'] = '法语(瑞士)',
+    -- 德语
+    ['de-de'] = '德语(德国)',
+    ['de-at'] = '德语(奥地利)',
+    ['de-ch'] = '德语(瑞士)',
+    ['de-li'] = '德语(列支敦斯登)',
+    -- 葡萄牙语 / 意大利语
+    ['pt-pt'] = '葡萄牙语(葡萄牙)',
+    ['pt-br'] = '葡萄牙语(巴西)',
+    ['it-it'] = '意大利语(意大利)',
+    ['it-ch'] = '意大利语(瑞士)',
+    -- 亚洲
+    ['ja-jp'] = '日语(日本)',
+    ['ko-kr'] = '韩语(韩国)',
+    ['mn-cn'] = '蒙古语(中国)',
+    ['ms-bn'] = '马来语(文莱)',
+    ['tl-ph'] = '塔加洛语(菲律宾)',
+    ['fil-ph'] = '菲律宾语(菲律宾)',
+    ['yue-hant'] = '粤语(繁体中文)',
+    ['yue-hans'] = '粤语(简体中文)',
+    ['hy-az'] = '亚美尼亚语(阿塞拜疆)',
+    -- 欧洲其他
+    ['ru-ru'] = '俄语(俄罗斯)',
+    ['uk-ua'] = '乌克兰语(乌克兰)',
+    ['nl-nl'] = '荷兰语(荷兰)',
+    ['nl-be'] = '荷兰语(比利时)',
+    ['nb-no'] = '书面挪威语(挪威)',
+    ['no-no'] = '挪威语(挪威)',
+    ['da-dk'] = '丹麦语(丹麦)',
+    ['sv-se'] = '瑞典语(瑞典)',
+    ['fi-fi'] = '芬兰语(芬兰)',
+    ['pl-pl'] = '波兰语(波兰)',
+    ['cs-cz'] = '捷克语(捷克)',
+    ['hu-hu'] = '匈牙利语(匈牙利)',
+    ['ro-ro'] = '罗马尼亚语(罗马尼亚)',
+    ['el-gr'] = '希腊语(希腊)',
+    ['tr-tr'] = '土耳其语(土耳其)',
+    ['he-il'] = '希伯来语(以色列)',
+    ['ar-sa'] = '阿拉伯语(沙特阿拉伯)',
+    ['fa-ir'] = '波斯语(伊朗)',
+    ['id-id'] = '印尼语(印度尼西亚)',
+    ['th-th'] = '泰语(泰国)',
+    ['vi-vn'] = '越南语(越南)',
+    ['hi-in'] = '印地语(印度)',
+}
+
+-- 主语言：ISO 639-1 全集，附 mkv 里常见的 ISO 639-2 三字母码与废弃旧码。
+local lang_base = {
+    aa = '阿法尔语', ab = '阿布哈兹语', ae = '阿维斯陀语', af = '南非荷兰语',
+    ak = '阿坎语', am = '阿姆哈拉语', an = '阿拉贡语', ar = '阿拉伯语',
+    as = '阿萨姆语', av = '阿瓦尔语', ay = '艾马拉语', az = '阿塞拜疆语',
+    ba = '巴什基尔语', be = '白俄罗斯语', bg = '保加利亚语', bh = '比哈尔语',
+    bi = '比斯拉马语', bm = '班巴拉语', bn = '孟加拉语', bo = '藏语',
+    br = '布列塔尼语', bs = '波斯尼亚语', ca = '加泰罗尼亚语', ce = '车臣语',
+    ch = '查莫罗语', cmn = '中文普通话', co = '科西嘉语', cr = '克里语',
+    cs = '捷克语', cu = '古教会斯拉夫语', cv = '楚瓦什语', cy = '威尔士语',
+    da = '丹麦语', de = '德语', dv = '迪维希语', dz = '不丹语',
+    ee = '埃维语', el = '希腊语', en = '英语', eo = '世界语',
+    es = '西班牙语', et = '爱沙尼亚语', eu = '巴斯克语', fa = '波斯语',
+    ff = '富拉语', fi = '芬兰语', fil = '菲律宾语', fj = '斐济语',
+    fo = '法罗语', fr = '法语', fy = '弗里斯语', ga = '爱尔兰语',
+    gd = '苏格兰盖尔语', gl = '加利西亚语', gn = '瓜拉尼语', gu = '古吉拉特语',
+    gv = '曼岛语', ha = '豪萨语', he = '希伯来语', hi = '印地语',
+    ho = '莫土语', hr = '克罗地亚语', ht = '海地语', hu = '匈牙利语',
+    hy = '亚美尼亚语', hz = '赫雷罗语', ia = '国际语', id = '印尼语',
+    ie = '西方国际语', ig = '伊博语', ii = '四川彝语', ik = '伊努皮克语',
+    io = '伊多语', is = '冰岛语', it = '意大利语', iu = '伊努特语',
+    ja = '日语', jv = '爪哇语', ka = '格鲁吉亚语', kg = '刚果语',
+    ki = '基库尤语', kj = '宽亚玛语', kk = '哈萨克语', kl = '格陵兰语',
+    km = '高棉语', kn = '卡纳达语', ko = '韩语', kr = '卡努里语',
+    ks = '克什米尔语', ku = '库尔德语', kv = '科米语', kw = '康沃尔语',
+    ky = '吉尔吉斯语', la = '拉丁语', lb = '卢森堡语', lg = '卢干达语',
+    li = '林堡语', ln = '林加拉语', lo = '老挝语', lt = '立陶宛语',
+    lu = '契卢巴语', lv = '拉脱维亚语', mg = '马达加斯加语', mh = '马绍尔语',
+    mi = '毛利语', mk = '马其顿语', ml = '马拉雅拉姆语', mn = '蒙古语',
+    mo = '摩尔多瓦语', mr = '马拉地语', ms = '马来语', mt = '马尔他语',
+    my = '缅甸语', na = '瑙鲁语', nb = '书面挪威语', nd = '北恩德贝勒语',
+    ne = '尼泊尔语', ng = '恩东加语', nl = '荷兰语', nn = '新挪威语',
+    no = '挪威语', nr = '南恩德贝勒语', nv = '纳瓦霍语', ny = '奇契瓦语',
+    oc = '奥克语', oj = '奥吉布瓦语', om = '奥罗莫语', ['or'] = '奥里雅语',
+    os = '奥塞梯语', pa = '旁遮普语', pi = '巴利语', pl = '波兰语',
+    ps = '普什图语', pt = '葡萄牙语', qu = '克丘亚语', rm = '罗曼什语',
+    rn = '基隆迪语', ro = '罗马尼亚语', ru = '俄语', rw = '卢旺达语',
+    sa = '梵语', sc = '撒丁语', sd = '信德语', se = '北萨米语',
+    sg = '桑戈语', si = '僧伽罗语', sk = '斯洛伐克语', sl = '斯洛文尼亚语',
+    sm = '萨摩亚语', smi = '萨米语', sn = '绍纳语', so = '索马里语', sq = '阿尔巴尼亚语',
+    sr = '塞尔维亚语', ss = '斯威士语', st = '塞索托语', su = '巽他语',
+    sv = '瑞典语', sw = '斯瓦希里语', ta = '泰米尔语', te = '泰卢固语',
+    tg = '塔吉克语', th = '泰语', ti = '提格雷尼亚语', tk = '土库曼语',
+    tl = '塔加洛语', tn = '茨瓦纳语', to = '汤加语', tr = '土耳其语',
+    ts = '聪加语', tt = '鞑靼语', tw = '契维语', ty = '塔希提语',
+    ug = '维吾尔语', uk = '乌克兰语', ur = '乌尔都语', uz = '乌兹别克语',
+    ve = '文达语', vi = '越南语', vo = '沃拉普克语', wa = '瓦隆语',
+    wo = '沃洛夫语', xh = '科萨语', yi = '意第绪语', yo = '约鲁巴语',
+    yue = '粤语', za = '壮语', zh = '中文', zu = '祖鲁语',
+
+    -- 已废弃的旧码，按现行标准归并
+    ['in'] = '印尼语', iw = '希伯来语', ji = '意第绪语', jw = '爪哇语',
+
+    -- mkv 常见的 ISO 639-2 三字母码（与上面同名）
+    chi = '中文', zho = '中文', eng = '英语', jpn = '日语', kor = '韩语',
+    fre = '法语', fra = '法语', ger = '德语', deu = '德语',
+    spa = '西班牙语', por = '葡萄牙语', ita = '意大利语', rus = '俄语',
+    dut = '荷兰语', nld = '荷兰语', dan = '丹麦语', swe = '瑞典语',
+    nor = '挪威语', fin = '芬兰语', pol = '波兰语',
+    cze = '捷克语', ces = '捷克语', slo = '斯洛伐克语', slk = '斯洛伐克语',
+    hun = '匈牙利语', rum = '罗马尼亚语', ron = '罗马尼亚语',
+    bul = '保加利亚语', srp = '塞尔维亚语', hrv = '克罗地亚语',
+    slv = '斯洛文尼亚语', gre = '希腊语', ell = '希腊语',
+    tur = '土耳其语', heb = '希伯来语', ara = '阿拉伯语',
+    per = '波斯语', fas = '波斯语', hin = '印地语', ben = '孟加拉语',
+    tam = '泰米尔语', tel = '泰卢固语', mal = '马拉雅拉姆语',
+    kan = '卡纳达语', mar = '马拉地语', guj = '古吉拉特语',
+    pan = '旁遮普语', urd = '乌尔都语', tha = '泰语', vie = '越南语',
+    ind = '印尼语', may = '马来语', msa = '马来语',
+    tgl = '塔加洛语', ukr = '乌克兰语',
+    ice = '冰岛语', isl = '冰岛语', est = '爱沙尼亚语',
+    lav = '拉脱维亚语', lit = '立陶宛语', cat = '加泰罗尼亚语',
+    baq = '巴斯克语', eus = '巴斯克语', glg = '加利西亚语',
+    swa = '斯瓦希里语', afr = '南非荷兰语',
+
+    -- 特殊值
+    mis = '未分类语言', mul = '多国语言', zxx = '无语言内容',
+    und = '未标注', unknown = '未知', null = '',
+}
+
+-- 子标签：书写系统（Hans/Hant/Latn…）与地区（US/CN/TW…）共用一张表，
+-- 语义都是「挂在语言名后面的括号」。同一个键在两张表里含义不同不算冲突：
+-- 例如 in 在主表是印尼语旧码，在这里是印度（en-IN）。
+local lang_sub = {
+    hans = '简体', hant = '繁体', latn = '拉丁', cyrl = '西里尔',
+    arab = '阿拉伯', grek = '希腊', hebr = '希伯来', deva = '天城文',
+    jpan = '日文', kore = '韩文', thai = '泰文',
+    -- 地区：中国与周边
+    cn = '中国', tw = '台湾', hk = '香港', mo = '澳门', sg = '新加坡',
+    jp = '日本', kr = '韩国', kp = '朝鲜', mn = '蒙古', ['in'] = '印度',
+    pk = '巴基斯坦', bd = '孟加拉国', lk = '斯里兰卡', np = '尼泊尔',
+    mm = '缅甸', kh = '柬埔寨', la = '老挝', vn = '越南', th = '泰国',
+    my = '马来西亚', id = '印度尼西亚', ph = '菲律宾', bn = '文莱',
+    kz = '哈萨克斯坦', uz = '乌兹别克斯坦', ir = '伊朗', sa = '沙特阿拉伯',
+    ae = '阿联酋', il = '以色列', eg = '埃及', tr = '土耳其',
+    -- 地区：欧美
+    us = '美国', gb = '英国', ie = '爱尔兰', ca = '加拿大', au = '澳大利亚',
+    nz = '新西兰', za = '南非', ['419'] = '拉丁美洲',
+    mx = '墨西哥', ar = '阿根廷', cl = '智利', co = '哥伦比亚',
+    pe = '秘鲁', ve = '委内瑞拉', uy = '乌拉圭', py = '巴拉圭',
+    bo = '玻利维亚', ec = '厄瓜多尔', br = '巴西', pt = '葡萄牙',
+    es = '西班牙', fr = '法国', de = '德国', at = '奥地利', ch = '瑞士',
+    li = '列支敦斯登', be = '比利时', nl = '荷兰', lu = '卢森堡',
+    it = '意大利', gr = '希腊', dk = '丹麦', se = '瑞典', no = '挪威',
+    fi = '芬兰', is = '冰岛', pl = '波兰', cz = '捷克', sk = '斯洛伐克',
+    hu = '匈牙利', ro = '罗马尼亚', bg = '保加利亚', ru = '俄罗斯',
+    ua = '乌克兰', by = '白俄罗斯', lt = '立陶宛', lv = '拉脱维亚',
+    ee = '爱沙尼亚', hr = '克罗地亚', si = '斯洛文尼亚', rs = '塞尔维亚',
+    ba = '波黑', mk = '马其顿', al = '阿尔巴尼亚', az = '阿塞拜疆',
+}
+
+-- 返回可显示的轨道语言名；认不出来就原样返回代码。
+function lang_name(code)
+    if code == nil then return '' end
+    code = tostring(code)
+    if code == '' then return '' end
+    local c = code:lower():gsub('_', '-')
+
+    -- 整串优先：zh-Hans-CN、es-419、fil-PH 这类已经定好的写法直接命中
+    local hit = lang_full[c]
+    if hit then return hit end
+
+    local parts = {}
+    for p in c:gmatch('[^-]+') do parts[#parts + 1] = p end
+    if #parts == 0 then return code end
+
+    local base = lang_base[parts[1]]
+    if base == nil then return code end
+    if #parts == 1 then return base end
+
+    local rest = {}
+    for i = 2, #parts do
+        local t = lang_sub[parts[i]] or lang_full[parts[i]]
+        if t == nil then return code end
+        rest[#rest + 1] = t
+    end
+
+    -- zh-Hans / zh-Hant：说「简体中文」比「中文(简体)」自然，多余地区再挂括号
+    if parts[1] == 'zh' and (parts[2] == 'hans' or parts[2] == 'hant') then
+        local nm = (parts[2] == 'hans') and '简体中文' or '繁体中文'
+        if #rest > 1 then
+            nm = nm .. '(' .. table.concat(rest, '·', 2) .. ')'
+        end
+        return nm
+    end
+
+    return base .. '(' .. table.concat(rest, '·') .. ')'
+end
+
 local nicetypes = {video = texts.video, audio = texts.audio, sub = texts.subtitle}
 
 -- updates the OSC internal playlists, should be run each time the track-layout changes
@@ -528,7 +774,7 @@ function get_tracklist(type)
             if (track.id == tonumber(mp.get_property(type))) then
                 selected = '●'
             end
-            msg = msg..'\n'..selected..' '..n..': ['..lang..'] '..title
+            msg = msg..'\n'..selected..' '..n..': ['..lang_name(lang)..'] '..title
         end
     end
     return msg
@@ -1116,7 +1362,8 @@ local function track_prop(kind)
 end
 
 local function picker_track_name(track)
-    local lang = track.lang and ('[' .. track.lang .. ']  ') or ''
+    local lname = track.lang and lang_name(track.lang) or ''
+    local lang = lname ~= '' and ('[' .. lname .. ']  ') or ''
     local title = track.title or ''
     if title == '' then title = track.codec or '' end
     local flags = {}
@@ -1803,7 +2050,7 @@ function osc_init()
 			msg = msg .. '[' .. prop .. ']'
 			prop = mp.get_property('current-tracks/audio/lang') --('current-tracks/audio/title')
 			if prop then
-				msg = msg .. ' ' .. prop
+				msg = msg .. ' ' .. lang_name(prop)
 			end
 			return msg
         end
@@ -1833,6 +2080,8 @@ function osc_init()
             local prop = mp.get_property('current-tracks/sub/lang')
             if not prop then
 				prop = texts.na
+			else
+				prop = lang_name(prop)
 			end
 			msg = msg .. '[' .. prop .. ']'
 			prop = mp.get_property('current-tracks/sub/title')
