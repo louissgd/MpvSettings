@@ -23,7 +23,7 @@
                 <controls:OptionRow Title="超高亮度片源" IsNote="True"
                                     Description="MPV 不读取杜比视界的动态元数据，色调档位为 0 时 PQ 原样送显示器；片源峰值远超显示器就会变成高光硬切，天空、灯光、金属反光成片纯白。这是渲染链路的差异，改配置只能缓解，无法对齐" />
                 <controls:OptionRow Title="这类片源怎么播" IsNote="True"
-                                    Description="用本包自带的 MPC-HC / MPC-BE 打开（渲染器 MPC Video Renderer），它按场景做色调映射；日常片源仍可用 MPV，画质和操作体验也很好。判断：MediaInfo 的「最大内容亮度」超显示器峰值 2 倍，或「最大帧平均亮度」超 300 nits" />
+                                    Description="用本包自带的 MPC-HC / MPC-BE 打开（渲染器 MPC Video Renderer），它按场景做色调映射；日常片源仍可用 MPV，画质和操作体验也很好。判断看「最大帧平均亮度」：超 400 nits 才值得换。「最大内容亮度」单独看会误判——普通电影也有 6000 nits 以上的零星高光" />
                 <controls:OptionRow Title="视频输出范围" Description="full = 电脑显示器的 0–255，limited = 电视的 16–235">
                     <ComboBox Style="{StaticResource DarkComboBox}"
                               ItemsSource="{Binding VideoLevelsOptions}"

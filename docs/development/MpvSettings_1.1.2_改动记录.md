@@ -17,7 +17,8 @@
 
 - libplacebo 的 `pl_dovi_metadata`（`src/include/libplacebo/colorspace.h`）只解析 reshape 矩阵、多项式系数与 FEL 的 NLQ 参数，**没有 L1/L2 trim、没有 `cm_version`、没有目标亮度**；全源码搜 `num_ext_blocks`、`cm_version` 零引用。所以 RPU 里那套逐场景调色在 MPV 这一侧解析完就丢掉了。
 - MPCVR 会消费这些元数据，因此高光滚降与色彩更接近参考调色。
-- 阈值取「MaxCLL 超过显示器峰值 2 倍」和「MaxFALL 超过 300 nits」：前者判断高光会不会被切掉，后者判断整幅画面会不会糊成一片。测试片 MaxCLL 7316、MaxFALL 457，两项都越线。
+- 阈值取「MaxFALL 超过 400 nits」：HDR10 影片的 MaxFALL 普遍在 100–400，超过 400 才是整幅画面本身就亮（演示片、雪景、体育）。
+- **MaxCLL 单独看会误判**，文案里也写明了这一点。实测《Transformers: The Last Knight》UHD：MaxCLL 6317 nits 看着吓人，但逐帧 L1 峰值大多在 800–1000 nits，低于 1405 nits 的显示器峰值，`clip` 几乎不切东西；真正危险的是影视飓风那类 L1 峰值大量落在 1000–10000 区间的素材（MaxFALL 457）。所以判断用平均，峰值只作参考。
 
 ## 排版上踩的坑
 
