@@ -18,6 +18,12 @@
                               SelectedIndex="{Binding ToneIndex, Mode=TwoWay}"
                               IsEnabled="{Binding ToneInteractive}" />
                 </controls:OptionRow>
+                <!-- 说明拆两行：一行讲现状与差距，一行给出路。XAML 属性值里的 &#10; 会被 XML
+                     规范折叠成空格，所以不能靠换行符排版，只能按语义分成两条 OptionRow。 -->
+                <controls:OptionRow Title="超高亮度片源" IsNote="True"
+                                    Description="MPV 不读取杜比视界的动态元数据，色调档位为 0 时 PQ 原样送显示器；片源峰值远超显示器就会变成高光硬切，天空、灯光、金属反光成片纯白。这是渲染链路的差异，改配置只能缓解，无法对齐" />
+                <controls:OptionRow Title="这类片源怎么播" IsNote="True"
+                                    Description="用本包自带的 MPC-HC / MPC-BE 打开（渲染器 MPC Video Renderer），它按场景做色调映射；日常片源仍可用 MPV，画质和操作体验也很好。判断：MediaInfo 的「最大内容亮度」超显示器峰值 2 倍，或「最大帧平均亮度」超 300 nits" />
                 <controls:OptionRow Title="视频输出范围" Description="full = 电脑显示器的 0–255，limited = 电视的 16–235">
                     <ComboBox Style="{StaticResource DarkComboBox}"
                               ItemsSource="{Binding VideoLevelsOptions}"
