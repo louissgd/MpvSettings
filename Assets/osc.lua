@@ -160,6 +160,8 @@ local osc_styles = {
     Ctrl2Flip = '{\\blur0\\bord0\\1c&HFFFFFF&\\3c&HFFFFFF&\\fs24\\fnmaterial-design-iconic-font\\fry180',
     Ctrl3 = '{\\blur0\\bord0\\1c&HFFFFFF&\\3c&HFFFFFF&\\fs24\\fnmaterial-design-iconic-font}',
     TrackLabel = '{\\blur0\\bord0.5\\1c&HFFFFFF&\\3c&H000000&\\fs18\\fn' .. user_opts.font .. '}',
+    -- 硬解标识比 AUD/SUB 小一号：它是状态指示，不是按钮
+    HwdecLabel = '{\\blur0\\bord0.5\\1c&HFFFFFF&\\3c&H000000&\\fs14\\fn' .. user_opts.font .. '}',
     Time = '{\\blur0\\bord0\\1c&HFFFFFF&\\3c&H000000&\\fs17\\fn' .. user_opts.font .. '}',
     Tooltip = '{\\blur1\\bord0.5\\1c&HFFFFFF&\\3c&H000000&\\fs18\\fn' .. user_opts.font .. '}',
     Title = '{\\blur1\\bord0.5\\1c&HFFFFFF&\\3c&H0\\fs19\\q2\\fn' .. user_opts.font .. '}',
@@ -311,6 +313,27 @@ function get_virt_mouse_pos()
     else
         return -1, -1
     end
+end
+
+
+-- 文本宽度估算与截断：只用于「别把字画到窗口外面」，不追求精确排版。
+-- 全角/CJK 按 0.78em、ASCII 按 0.52em（按 720p 截图逐像素量出来的经验值）。
+function text_width_px(s, fs)
+    if not s or s == '' then return 0 end
+    local ascii = select(2, s:gsub('[%z\1-\127]', ''))
+    local chars = select(2, s:gsub('[%z\1-\127\194-\244][\128-\191]*', ''))
+    return fs * (ascii * 0.52 + (chars - ascii) * 0.78)
+end
+
+function fit_text_px(s, maxw, fs)
+    if not s or s == '' then return '' end
+    if text_width_px(s, fs) <= maxw then return s end
+    local chars = {}
+    for ch in s:gmatch('[%z\1-\127\194-\244][\128-\191]*') do chars[#chars + 1] = ch end
+    while #chars > 0 and text_width_px(table.concat(chars) .. '...', fs) > maxw do
+        chars[#chars] = nil
+    end
+    return table.concat(chars) .. '...'
 end
 
 function set_virt_mouse_area(x0, y0, x1, y1, name)
@@ -802,6 +825,19 @@ function render_elements(master_ass)
                         end
                     end
 
+                    -- 贴边不裁：章节名可能很长，先截断再按对齐方式夹到窗口内
+                    local resx = osc_param.playresx
+                    tooltiplabel = fit_text_px(tostring(tooltiplabel), resx - 16, 18)
+                    local tw = text_width_px(tooltiplabel, 18)
+                    if an == 2 then
+                        local half = tw / 2
+                        tx = math.max(half + 6, math.min(tx, resx - half - 6))
+                    elseif an == 1 then
+                        if tx + tw > resx - 6 then tx = math.max(6, resx - 6 - tw) end
+                    elseif an == 3 then
+                        tx = math.min(tx, resx - 6)
+                        if tx - tw < 6 then tx = math.min(tw + 6, resx - 6) end
+                    end
                     -- tooltip label
                     elem_ass:new_event()
                     elem_ass:pos(tx, ty)
@@ -896,24 +932,39 @@ function render_elements(master_ass)
             elem_ass:append(buttontext)
             
             -- add tooltip
-			if not (element.tooltipF == nil) and element.enabled then
+            if not (element.tooltipF == nil) and element.enabled then
                 if mouse_hit(element) then
                     local tooltiplabel = element.tooltipF
                     local an = 1
                     local ty = element.hitbox.y1
                     local tx = get_virt_mouse_pos()
-                    
-                    if ty < osc_param.playresy / 2 then
-						ty = element.hitbox.y2
-						an = 7
-					end
 
-                    -- tooltip label
+                    if ty < osc_param.playresy / 2 then
+                        ty = element.hitbox.y2
+                        an = 7
+                    end
+
                     if type(element.tooltipF) == 'function' then
-						tooltiplabel = element.tooltipF()
-					else
-						tooltiplabel = element.tooltipF
-					end
+                        tooltiplabel = element.tooltipF()
+                    else
+                        tooltiplabel = element.tooltipF
+                    end
+
+                    -- 贴边不裁：先按窗口宽度截断；右侧放不下时，右半边的按钮改成
+                    -- 右对齐向左展开，左半边的按钮则整体左移，绝不跨过整屏去贴另一边
+                    local resx = osc_param.playresx
+                    tooltiplabel = fit_text_px(tostring(tooltiplabel), resx - 20, 18)
+                    local tw = text_width_px(tooltiplabel, 18)
+                    if tx + tw > resx - 6 then
+                        if tx > resx / 2 then
+                            an = an + 2
+                            tx = math.min(tx, resx - 6)
+                            if tx - tw < 6 then tx = math.min(tw + 6, resx - 6) end
+                        else
+                            tx = math.max(6, math.min(tx, resx - 6 - tw))
+                        end
+                    end
+
                     elem_ass:new_event()
                     elem_ass:pos(tx, ty)
                     elem_ass:an(an)
@@ -1045,6 +1096,179 @@ function render_message(ass)
         ass:append(style .. state.message_text)
     else
         state.message_text = nil
+    end
+end
+
+--
+-- Track picker（AUD / SUB 点击弹出）
+--
+-- 原版点击是 set_track(type, 1) 顺序轮切，字幕轨道一多就要连点十几次。
+-- 改成弹出可点列表：轨道直接点选，末尾保留右键菜单里的「载入指定…」。
+-- 面板自己画在 ASS 上：mpv 原生 context-menu 没有「只打开某个子菜单」的入口。
+
+local picker_row_h = 34
+local picker_head_h = 46
+local picker_max_rows = 12
+local picker_pad = 8
+
+local function track_prop(kind)
+    return kind == 'audio' and 'aid' or 'sid'
+end
+
+local function picker_track_name(track)
+    local lang = track.lang and ('[' .. track.lang .. ']  ') or ''
+    local title = track.title or ''
+    if title == '' then title = track.codec or '' end
+    local flags = {}
+    if track.default then flags[#flags + 1] = '默认' end
+    if track.forced then flags[#flags + 1] = '强制' end
+    if track.external then flags[#flags + 1] = '外挂' end
+    local tail = #flags > 0 and ('  ·  ' .. table.concat(flags, ' ')) or ''
+    -- 轨道标题里若带 {} 会打断 ASS 解析，直接抹掉
+    return (lang .. title .. tail):gsub('[{}]', '')
+end
+
+function close_track_picker()
+    if state.track_picker then
+        state.track_picker = nil
+        request_tick()
+    end
+end
+
+function open_track_picker(kind)
+    local list = mp.get_property_native('track-list', {})
+    local cur = mp.get_property(track_prop(kind))
+    local items = {}
+
+    items[#items + 1] = {
+        text = (kind == 'audio' and '关闭音频' or '关闭字幕'),
+        act = { close = true },
+        current = (cur == 'no'),
+    }
+
+    local n = 0
+    for _, track in ipairs(list) do
+        if track.type == kind then
+            n = n + 1
+            items[#items + 1] = {
+                text = string.format('%d.  %s', n, picker_track_name(track)),
+                act = { id = track.id },
+                current = (track.selected == true),
+            }
+        end
+    end
+
+    items[#items + 1] = {
+        text = (kind == 'audio' and '载入指定音频…' or '载入指定字幕…'),
+        act = { pick = true },
+        current = false,
+        separator = true,
+    }
+
+    local rows = math.min(#items, picker_max_rows)
+    local top = 1
+    -- 打开时滚到当前轨道附近，长列表不至于一上来就得翻
+    for i, it in ipairs(items) do
+        if it.current then
+            top = i - math.floor(rows / 2)
+            break
+        end
+    end
+    top = math.max(1, math.min(top, #items - rows + 1))
+    if top < 1 then top = 1 end
+
+    state.track_picker = { kind = kind, items = items, top = top, hover = 0 }
+    show_osc()
+    request_tick()
+end
+
+local function picker_activate(item)
+    local p = state.track_picker
+    if not item or not p then return end
+    local a = item.act
+    if a.close then
+        mp.set_property(track_prop(p.kind), 'no')
+    elseif a.id then
+        mp.set_property(track_prop(p.kind), tostring(a.id))
+    elseif a.pick then
+        mp.commandv('script-binding', 'mympc_menu/' ..
+            (p.kind == 'audio' and 'load-audio-file' or 'load-sub-file'))
+    end
+    close_track_picker()
+end
+
+function render_track_picker(ass)
+    local p = state.track_picker
+    if not p then return end
+
+    local items = p.items
+    local resx, resy = osc_param.playresx, osc_param.playresy
+    local w = math.min(560, resx - 90)
+    local rows = math.min(#items, picker_max_rows)
+    local h = picker_head_h + rows * picker_row_h + picker_pad
+    local x = (resx - w) / 2
+    local y = math.max(24, (resy - h) / 2 - resy * 0.06)
+
+    if p.top < 1 then p.top = 1 end
+    local maxtop = math.max(1, #items - rows + 1)
+    if p.top > maxtop then p.top = maxtop end
+
+    p.geo = { x = x, y = y, w = w, h = h, rows = rows,
+              rowh = picker_row_h, head = picker_head_h }
+
+    -- 面板底
+    ass:new_event()
+    ass:append(string.format(
+        '{\\an7\\pos(%.1f,%.1f)\\bord2\\3c&H5A7A55&\\1c&H101410&\\1a&H08&\\p1}', x, y))
+    ass:draw_start()
+    ass:round_rect_cw(0, 0, w, h, 10)
+    ass:draw_stop()
+
+    -- 标题
+    ass:new_event()
+    ass:append(string.format(
+        '{\\an7\\pos(%.1f,%.1f)\\fs15\\bord1.2\\3c&H000000&\\1c&H9AF0B8&\\fn%s}%s',
+        x + 16, y + 13, user_opts.font,
+        p.kind == 'audio' and '音频轨道' or '字幕轨道'))
+
+    for i = 1, rows do
+        local item = items[p.top + i - 1]
+        if not item then break end
+        local ry = y + picker_head_h + (i - 1) * picker_row_h
+
+        if item.separator then
+            ass:new_event()
+            ass:append(string.format(
+                '{\\an7\\pos(%.1f,%.1f)\\bord0\\1c&H5A7A55&\\1a&H50&\\p1}', x + 14, ry + 3))
+            ass:draw_start()
+            ass:rect_cw(0, 0, w - 28, 1)
+            ass:draw_stop()
+        end
+
+        if p.hover == i then
+            ass:new_event()
+            ass:append(string.format(
+                '{\\an7\\pos(%.1f,%.1f)\\bord0\\1c&H2B4429&\\1a&H10&\\p1}', x + 6, ry + 1))
+            ass:draw_start()
+            ass:round_rect_cw(0, 0, w - 12, picker_row_h - 2, 6)
+            ass:draw_stop()
+        end
+
+        local color = item.current and '9AF0B8' or 'FFFFFF'
+        -- 轨道标题可能很长：按面板内宽截断，避免画出面板外再被窗口切掉
+        local label = fit_text_px(item.text, w - 46, 19)
+        ass:new_event()
+        ass:append(string.format(
+            '{\\an7\\pos(%.1f,%.1f)\\fs19\\bord1.2\\3c&H000000&\\1c&H%s&\\fn%s}%s%s',
+            x + 20, ry + 7, color, user_opts.font,
+            item.current and '● ' or '   ', label))
+    end
+
+    if #items > rows then
+        ass:new_event()
+        ass:append(string.format(
+            '{\\an9\\pos(%.1f,%.1f)\\fs13\\bord1\\3c&H000000&\\1c&HAAAAAA&\\fn%s}%d / %d    滚轮翻页',
+            x + w / 2, y + h - 5, user_opts.font, p.top + rows - 1, #items))
     end
 end
 
@@ -1347,6 +1571,11 @@ layouts = function ()
     lo.geometry = {x = osc_geo.w - 87, y = refY - 40, an = 5, w = 24, h = 24}
     lo.style = osc_styles.Ctrl3
     lo.visible = (osc_param.playresx >= 600)
+
+    lo = add_layout('hwdec')
+    lo.geometry = {x = osc_geo.w - 132, y = refY - 40, an = 5, w = 40, h = 24}
+    lo.style = osc_styles.HwdecLabel
+    lo.visible = (osc_param.playresx >= 620)
     
     geo = { x = 25, y = refY - 132, an = 1, w = osc_geo.w - 50, h = 48 }
     lo = add_layout('title')
@@ -1580,14 +1809,15 @@ function osc_init()
         end
         return msg
     end
+    -- 左键改成弹出轨道列表（原来是顺序轮切，字幕一多就得连点十几次）
     ne.eventresponder['mbtn_left_up'] =
-        function () set_track('audio', 1) end
+        function () open_track_picker('audio') end
     ne.eventresponder['mbtn_right_up'] =
         function () set_track('audio', -1) end
     ne.eventresponder['shift+mbtn_left_down'] =
         function () show_message(get_tracklist('audio')) end
     ne.eventresponder['enter'] =
-        function () set_track('audio', 1); show_message(get_tracklist('audio')) end
+        function () open_track_picker('audio') end
                 
     --cy_sub
     ne = new_element('cy_sub', 'button')
@@ -1613,14 +1843,15 @@ function osc_init()
         end
         return msg
     end
+    -- 左键改成弹出轨道列表（原来是顺序轮切，字幕一多就得连点十几次）
     ne.eventresponder['mbtn_left_up'] =
-        function () set_track('sub', 1) end
+        function () open_track_picker('sub') end
     ne.eventresponder['mbtn_right_up'] =
         function () set_track('sub', -1) end
     ne.eventresponder['shift+mbtn_left_down'] =
         function () show_message(get_tracklist('sub')) end
     ne.eventresponder['enter'] =
-        function () set_track('sub', 1); show_message(get_tracklist('sub')) end
+        function () open_track_picker('sub') end
     
     -- vol_ctrl
     ne = new_element('vol_ctrl', 'button')
@@ -1652,6 +1883,25 @@ function osc_init()
     ne.visible = (osc_param.playresx >= 540)
     ne.eventresponder['mbtn_left_up'] =
         function () mp.commandv('cycle', 'fullscreen') end
+
+    --hwdec: 媒体属性左侧的硬解 / 软解标识，悬浮看实际 hwdec 实现
+    ne = new_element('hwdec', 'button')
+    ne.visible = (osc_param.playresx >= 620)
+    ne.content = function ()
+        -- 纯音频没有解码器可看，留空占位，宽度不变
+        if not mp.get_property_native('video') then return '' end
+        local hw = mp.get_property('hwdec-current') or 'no'
+        if hw ~= '' and hw ~= 'no' then return 'H/W' end
+        return 'S/W'
+    end
+    ne.tooltip_style = osc_styles.Tooltip
+    ne.tooltipF = function ()
+        local hw = mp.get_property('hwdec-current') or 'no'
+        if hw ~= '' and hw ~= 'no' then
+            return '硬件解码：' .. hw
+        end
+        return '软件解码：lavc'
+    end
 
     --tog_info: MyMPC uses the right-click menu's "媒体属性" entry
     ne = new_element('tog_info', 'button')
@@ -2091,6 +2341,12 @@ function render()
         end
     end
 
+    -- 轨道面板画在屏幕中央，超出 OSC 自己的 input 区域，单独铺满整屏
+    if state.track_picker then
+        set_virt_mouse_area(0, 0, osc_param.playresx, osc_param.playresy, 'input')
+        mouse_over_osc = true
+    end
+
     if osc_param.areas['window-controls'] then
         for _,cords in ipairs(osc_param.areas['window-controls']) do
             if state.osc_visible then -- activate only when OSC is actually visible
@@ -2118,7 +2374,8 @@ function render()
     if not (state.showtime == nil) and (get_hidetimeout() >= 0) then
         local timeout = state.showtime + (get_hidetimeout()/1000) - now
         if timeout <= 0 then
-            if (state.active_element == nil) and not (mouse_over_osc) then
+            if (state.active_element == nil) and not (mouse_over_osc)
+                and not (state.track_picker) then
                 hide_osc()
             end
         else
@@ -2146,6 +2403,11 @@ function render()
         render_elements(ass)
     end
 
+    -- track picker 盖在 OSC 之上
+    if state.track_picker then
+        render_track_picker(ass)
+    end
+
     -- submit
     set_osd(osc_param.playresy * osc_param.display_aspect,
             osc_param.playresy, ass.text)
@@ -2161,6 +2423,47 @@ local function element_has_action(element, action)
 end
 
 function process_event(source, what)
+    -- 轨道面板打开时先吃掉鼠标事件，别漏到底下的 OSC 按钮
+    if state.track_picker then
+        local p = state.track_picker
+        local geo = p.geo
+        if source == 'mouse_move' then
+            if geo then
+                local mx, my = get_virt_mouse_pos()
+                p.hover = 0
+                if mx and mx >= geo.x and mx <= geo.x + geo.w then
+                    for i = 1, geo.rows do
+                        local ry = geo.y + geo.head + (i - 1) * geo.rowh
+                        if my >= ry and my <= ry + geo.rowh then
+                            p.hover = i
+                            break
+                        end
+                    end
+                end
+            end
+            show_osc()
+            request_tick()
+            return
+        elseif source == 'wheel_up' or source == 'wheel_down' then
+            p.top = p.top + (source == 'wheel_up' and -1 or 1)
+            request_tick()
+            return
+        elseif source == 'mbtn_left' or source == 'shift+mbtn_left' then
+            if what == 'up' then
+                if p.hover > 0 then
+                    picker_activate(p.items[p.top + p.hover - 1])
+                else
+                    close_track_picker()
+                end
+            end
+            return
+        elseif source == 'mbtn_right' then
+            if what == 'up' then close_track_picker() end
+            return
+        end
+        return
+    end
+
     local action = string.format('%s%s', source,
         what and ('_' .. what) or '')
 

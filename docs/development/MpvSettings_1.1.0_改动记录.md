@@ -204,3 +204,87 @@ mpv 源码侧（不在本仓库）：
 - 这是 1.1.0 内的增量改动，不升版、不新建改动记录、不打新 tag。
 - 切回原生时字体文件和许可文件留在 `fonts/`，不影响播放；它们只是不再被 OSC 脚本引用。
 - `osc-hide` / `osc-show` 已在改版脚本中补注册，旧调用不需要改。
+
+### 8.5 追加：OSC 轨道列表 + 硬解标识（2026-12-04）
+
+一次 OSC 体验补丁，仍属 1.1.0 内的增量，不升版、不打新 tag。
+
+**AUD / SUB 点击行为**
+
+原来左键是 `set_track(type, 1)` 顺序轮切 —— 字幕一多就得连点十几次。改为弹出可点选列表：
+
+- 自绘 ASS 面板（`render_track_picker`），不走 mpv 原生 context-menu。后者是内建命令，没有「只打开某个子菜单」的入口，无法直接从 OSC 调起「字幕轨道」这一层。
+- 列表首项「关闭字幕/音频」，末尾「载入指定字幕/音频…」调用 `script-binding mympc_menu/load-sub-file` / `load-audio-file`，与右键菜单完全同一条链路。
+- 打开时自动滚到当前轨道；超过 12 项支持滚轮翻页，面板底部显示 `n / N`。
+- 面板打开期间铺满整屏鼠标区（面板在屏幕中央，超出 OSC 自己的 input 区域），并屏蔽 OSC 自动隐藏。
+- 右键仍是 `set_track(type, -1)` 上一个轨道；Shift+左键仍是文本列表。
+
+**硬解标识**
+
+- 新元素 `hwdec`，布局在 `tog_info`（媒体属性）左侧 `x = w-132`，`w=40`，`fs14`。
+- 主标识 `H/W` / `S/W`，取自 `hwdec-current`；软解时该属性为 `no`，悬浮提示写 `软件解码：lavc`，硬解时写 `硬件解码：d3d11va` 之类的实际实现名。
+- 纯音频（无 `video` 属性）时返回空串，只占位不显示。
+
+**osc.conf 的还原（原为删除）**
+
+关闭「使用改版 OSC」时不再删 `script-opts/osc.conf`，而是整文件还原成原生内容（新增内嵌资源 `Assets/osc-native.conf`）：
+
+```ini
+# OSC 左下角三横线按钮：...
+menu_mbtn_left_command=script-message open-settings
+```
+
+原因：删掉会把内置 OSC 左下角三横线按钮的用途一起丢掉；而改版专用的 `font=Arial` 也不能留给内置 OSC。`scripts/osc.lua` 仍然必须删（同名脚本在，内置 OSC 根本不加载）。内容已一致时不重写，保持幂等。
+
+| 文件 | 改动 |
+|---|---|
+| `Assets/osc.lua` / 发布包 / 安装目录 | 加 picker、hwdec 元素与样式 |
+| `Assets/osc-native.conf`（新增） | 原生 osc.conf 正文 |
+| `MpvSettings.csproj` | 注册 `MpvSettings.osc-native.conf` |
+| `Services/WritePlanBuilder.cs` | 新增 `OscNativeConfSource()`；关闭分支改为还原 conf、只删 lua |
+| `Models/WritePlan.cs` | `DeleteFile` 注释更新 |
+| `docs/功能说明.md` | 播放页 OSC 一行重写 |
+
+**验证**
+
+1. `luaparse` 静态检查通过（3013 行）。
+2. 5 条字幕轨实测：列表项 `关闭字幕` / `1. 简体中文.srt · 外挂` / … / `载入指定字幕…`，当前项 `●` 标薄荷色；点第 3 条后 `sid` 1 → 3，面板自动关闭。
+3. 硬解实测（`--hwdec=auto`，HEVC）：`hwdec-current = d3d11va`，右下角显示 `H/W`；软解显示 `S/W`。
+4. `--apply-only --apply-patch={"CustomOsc":false}`：`osc.lua` 删除、`osc.conf` 整文件还原（4 行）、`osc no → yes`。再跑一次 → `磁盘上的值已经与草稿一致，未重写文件`。
+5. 反向 `{"CustomOsc":true}`：`osc.lua` 重建 3013 行、`osc.conf` 写回改版、`osc yes → no`；重建的 `osc.lua` 与安装目录 `cmp` 一致。
+
+**产物**
+
+| 产物 | 值 |
+|---|---|
+| `MpvSettings.exe` | `632,022 B` / md5 `18449a9d8c6d3f050f0eee144aaae6ae`（publish / 发布包 / 安装目录三处一致） |
+| `osc.lua` | `104,755 B`（LF）/ `107,768 B`（CRLF 发布包），3013 行 |
+
+备份：`<备份目录>`（旧 osc.lua 三份 + 旧 EXE 两份）。
+
+### 8.6 追加：控制条文字贴边不裁（2026-12-04）
+
+现象：右下角 `H/W` 的悬浮提示「硬件解码：d3d11va」被窗口右边框切掉半行。
+
+原因：ModernX 的元素 tooltip 用 `pos(鼠标x, ...)` + `\an1`（左对齐），文字永远向右铺，靠右的按钮必然越界。
+
+**改动**
+
+| 位置 | 改动 |
+|---|---|
+| 元素 tooltip | 先按窗口宽度截断（`resx - 20`）；右侧放不下时，右半边按钮翻成右对齐向左展开，左半边按钮整体左移，不跨屏跳 |
+| 进度条 tooltip | 按 `\an` 2/1/3 分别夹取 x，长章节名先截断 |
+| 轨道面板行 | 行文本按面板内宽截断并补 `...`（原来长标题画到面板外再被窗口切） |
+| Shift+左键轨道列表 | 实测 mpv 的 OSD 会自动换行（长标题折到第二行、贴左边），不处理，保持原样 |
+| 新增工具函数 | `text_width_px(s, fs)` / `fit_text_px(s, maxw, fs)`，系数按 720p 截图逐像素量得：CJK 0.78em、ASCII 0.52em |
+
+**配套（WritePlanBuilder）**
+
+开启「使用改版 OSC」时，除「开关变化 / 文件缺失」外，内容与出厂版不一致也重写（`SameText` 忽略行尾差异）。否则升级后用户手里的旧 `osc.lua` 拿不到新功能，得手动关一次开关再开。
+
+**验证（1280×720，`--sws-allow-zimg=no`）**
+
+1. 轨道面板：26 个中文字 + `...` 的长标题，文字右端 871px，面板右边界 919px（46px 内边距），不越界。
+2. `hwdec` 长提示（右半边按钮）：右对齐向左展开，右端距窗口边 30px，末字完整。
+3. SUB 长提示（左半边按钮）：左侧锚定，整条约 700px 宽，右端 845px，未越界。
+4. 旧版 `osc.lua` 放进配置目录后，`--apply-only --apply-patch={"CustomOsc":true}` 直接重写为 3065 行新版，摘要「已写入 1 个文件（2 个整文件重写）」。

@@ -171,18 +171,37 @@ public static class WritePlanBuilder
             // 已开启且文件都在时不制造整文件重写条目；缺文件、刚从原生切回来、
             // 或恢复默认/导入（ForceAll）时把 EXE 里的出厂版写回。
             if (baseline.Changed(d, "CustomOsc") ||
-                !File.Exists(s.Locator.OscLua) || !File.Exists(s.Locator.OscConf))
+                !SameText(s.Locator.OscLua, OscLuaSource()) ||
+                !SameText(s.Locator.OscConf, OscConfSource()))
             {
                 AddOscAsset(OscLuaLabel, s.Locator.OscLua, OscLuaSource(), "OSC 脚本");
                 AddOscAsset(OscConfLabel, s.Locator.OscConf, OscConfSource(), "OSC 选项");
             }
         }
-        else if (File.Exists(s.Locator.OscLua) || File.Exists(s.Locator.OscConf))
+        else
         {
-            // 切回原生：两个文件都必须删。osc.conf 留着会被内置 OSC 当自己的选项读，
-            // 可能出现 unknown key；脚本留着更是直接压掉内置 OSC。
-            plan.For(OscLuaLabel, s.Locator.OscLua).DeleteFile = true;
-            plan.For(OscConfLabel, s.Locator.OscConf).DeleteFile = true;
+            // 切回原生：脚本必须删——同名 osc.lua 在，内置 OSC 根本不加载。
+            // osc.conf 不能删：内置 OSC 要读 menu_mbtn_left_command（左下角三横线开设置），
+            // 删掉等于把那颗按钮的用途一起丢了；改版专用的 font=Arial 也不能留给它。
+            // 所以这里整文件还原成原生版内容，而不是删文件。
+            if (File.Exists(s.Locator.OscLua))
+                plan.For(OscLuaLabel, s.Locator.OscLua).DeleteFile = true;
+
+            if (File.Exists(s.Locator.OscConf))
+            {
+                var conf = plan.For(OscConfLabel, s.Locator.OscConf);
+                // 已经是原生内容就别制造无意义的整文件重写
+                string cur = File.ReadAllText(s.Locator.OscConf);
+                if (cur != OscNativeConfSource())
+                {
+                    conf.NewContent = OscNativeConfSource();
+                    conf.WholeFileKind = "OSC 选项（原生）";
+                }
+            }
+            else
+            {
+                AddOscAsset(OscConfLabel, s.Locator.OscConf, OscNativeConfSource(), "OSC 选项（原生）");
+            }
         }
 
         // ---- 页 A 弹窗「字幕默认样式」：整组写（缺键补齐，保证面板显示 = 实际生效） ----
@@ -766,8 +785,28 @@ public static class WritePlanBuilder
     private static string _thumbLua;
     private static string _oscLua;
     private static string _oscConf;
+    private static string _oscNativeConf;
 
     /// <summary>1.1.0：内嵌的改版 OSC 脚本（ModernX 本地补丁）。</summary>
+    /// <summary>
+    /// 磁盘文件内容与出厂内容是否一致（忽略行尾差异）。读不到一律算不一致。
+    /// 用在改版 OSC 资产上：程序升级后用户手里的旧脚本要能自动跟上，
+    /// 否则新功能（轨道列表面板、H/W 标识）只能靠手动关一次开关才会出现。
+    /// </summary>
+    private static bool SameText(string path, string expected)
+    {
+        try
+        {
+            if (!File.Exists(path)) return false;
+            string cur = File.ReadAllText(path).Replace("\r\n", "\n").TrimEnd('\n');
+            return cur == expected.TrimEnd('\n');
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static string OscLuaSource()
     {
         if (_oscLua is not null) return _oscLua;
@@ -789,6 +828,23 @@ public static class WritePlanBuilder
         using var sr = new StreamReader(st, Encoding.UTF8);
         _oscConf = sr.ReadToEnd().Replace("\r\n", "\n").TrimEnd('\n') + "\n";
         return _oscConf;
+    }
+
+    /// <summary>
+    /// 1.1.0：切回原生 OSC 时写回的 osc.conf。
+    /// 不能直接删：内置 OSC 只认这个文件里的 menu_mbtn_left_command（左下角三横线按钮
+    /// 打开「MPV 简单设置」），删掉等于把那个入口一起丢掉；而改版专用的 font=Arial
+    /// 也不能留给内置 OSC（它会照单全收）。所以整文件还原成原生内容。
+    /// </summary>
+    private static string OscNativeConfSource()
+    {
+        if (_oscNativeConf is not null) return _oscNativeConf;
+        var asm = typeof(WritePlanBuilder).Assembly;
+        using var st = asm.GetManifestResourceStream("MpvSettings.osc-native.conf")
+            ?? throw new InvalidOperationException("内嵌的 osc-native.conf 丢失（打包问题），拒绝写空配置");
+        using var sr = new StreamReader(st, Encoding.UTF8);
+        _oscNativeConf = sr.ReadToEnd().Replace("\r\n", "\n").TrimEnd('\n') + "\n";
+        return _oscNativeConf;
     }
 
     /// <summary>1.0.7：内嵌的 scripts\thumbnails.lua，整文件写回（同 MyMPC_ui.lua 手法）。</summary>
