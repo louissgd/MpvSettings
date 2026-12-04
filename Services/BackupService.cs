@@ -126,12 +126,7 @@ public static class BackupService
     public static string NormalizeDir(string dir)
         => Path.GetFullPath(string.IsNullOrWhiteSpace(dir) ? RememberedDir() : dir.Trim().Trim('"'));
 
-    private static string VersionText()
-    {
-        var asm = typeof(BackupService).Assembly;
-        return asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-               ?? asm.GetName().Version?.ToString() ?? string.Empty;
-    }
+    private static string VersionText() => AppInfo.Version;
 
     // ==================== 导出 ====================
 

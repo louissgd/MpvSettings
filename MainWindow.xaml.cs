@@ -155,19 +155,8 @@ public partial class MainWindow : Window
     }
 
     /// <summary>csproj 里的 InformationalVersion，用于标题栏显版本号。</summary>
-    private static string AppVersion
-    {
-        get
-        {
-            var asm = typeof(MainWindow).Assembly;
-            var attr = asm.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
-                          .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault();
-            string v = attr?.InformationalVersion;
-            if (string.IsNullOrWhiteSpace(v)) v = asm.GetName().Version?.ToString() ?? "0.0.0";
-            int plus = v.IndexOf('+');
-            return (plus > 0 ? v.Substring(0, plus) : v).Trim();
-        }
-    }
+    /// <remarks>1.1.1 起统一走 Services/AppInfo.cs，与关于页、备份清单同源。</remarks>
+    private static string AppVersion => AppInfo.Version;
 
     private static string ArgValue(string[] args, string prefix)
     {

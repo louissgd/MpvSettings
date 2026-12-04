@@ -1,6 +1,6 @@
 # MpvSettings 1.1.1 改动记录
 
-> 1.1.1 只改了改版 OSC 的脚本（osc.lua）与版本号；不重编安装包，不同步仓库与 Release。
+> 1.1.1 改了改版 OSC 的脚本（osc.lua）。发布后补一处版本号显示修正，同版本 Release 资产强制替换。
 
 ## 语言代码翻译（轨道列表）
 
@@ -50,3 +50,27 @@
 3. 假轨道表渲染真实面板：音频 `[英语(美国)]` `[菲律宾语(菲律宾)]` `[塔加洛语(菲律宾)]`；字幕 `[简体中文(中国)]` `[繁体中文(台湾)]` `[西班牙语(拉丁美洲)]` `[书面挪威语(挪威)]` `[粤语(繁体中文)]` `[xx-YY]`，未出现方括号套方括号。
 
 **产物**：`MpvSettings.exe` 647,894 B（FileVersion 1.1.1.0），已覆盖安装目录与打包目录；安装包未重编。
+
+## 补丁：关于页版本号不同步（发布后补）
+
+**现象**：标题栏是 `· v1.1.1`，关于页首张卡片却写着「MPV 简单设置 1.1.0」，同一个窗口两个版本号。
+
+**根因**：版本号有两个来源。标题栏 `MainWindow.AppVersion` 读程序集 `InformationalVersion`，升版自动跟着走；`Views/AboutView.xaml` 里的 TextBlock 是手写字符串，升版要靠人记得改，1.1.1 就漏了。`Services/BackupService.cs` 里还藏着第三份同样的读程序集实现，同一件事写两遍。
+
+**改法**：新增 `Services/AppInfo.cs` 作唯一来源。
+
+- `AppInfo.Version`：读 `AssemblyInformationalVersionAttribute`，剥掉 SourceLink 追加的 `+commit` 尾巴；取不到时回退 `AssemblyVersion`。
+- `AppInfo.VersionLabel`：`"MPV 简单设置 " + Version`。
+- `MainWindow.AppVersion`、`BackupService.VersionText()` 改为转调 `AppInfo.Version`；`AboutView.xaml` 改成 `Text="{Binding VersionText}"`，属性在 `SettingsDraft` 里 `=> AppInfo.VersionLabel`。
+
+以后升版只改 `MpvSettings.csproj`，标题栏、关于页、备份清单三处自动一致，XAML 里不再出现版本号字面量。
+
+**验证**
+
+1. `dotnet build -c Release`：0 警告 0 错误。
+2. 新 EXE 真实窗口截图：标题栏 `· v1.1.1`，关于页「MPV 简单设置 1.1.1」，一致。
+3. `VersionInfo`：`FileVersion=1.1.1.0`、`ProductVersion=1.1.1+92fea3b…`（`+` 后缀在程序内被剥掉）。
+4. 完整配置副本跑 `--default`：提示「磁盘上的值已经与草稿一致，未重写文件」，写盘路径无回归。
+5. 三处 EXE md5 一致：`7a17a0b4c49d4d51ef257edee395b19a`。
+
+**产物**：`MpvSettings.exe` 648,918 B，覆盖 publish / 开发包 / 生产目录；同版本 Release 资产强制替换。
