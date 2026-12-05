@@ -61,6 +61,7 @@ local user_opts = {
     greenandgrumpy = false,     -- disable santa hat
     language = 'eng',		-- eng=English, chs=Chinese
     volumecontrol = true,       -- whether to show mute button and volume slider
+    mediainfo = true,           -- 显示更多信息：视频编码/分辨率/帧率/音频编码/声道
     keyboardnavigation = false, -- enable directional keyboard navigation
     chapter_fmt = "Chapter: %s", -- chapter print format for seekbar-hover. "no" to disable
 }
@@ -160,8 +161,10 @@ local osc_styles = {
     Ctrl2Flip = '{\\blur0\\bord0\\1c&HFFFFFF&\\3c&HFFFFFF&\\fs24\\fnmaterial-design-iconic-font\\fry180',
     Ctrl3 = '{\\blur0\\bord0\\1c&HFFFFFF&\\3c&HFFFFFF&\\fs24\\fnmaterial-design-iconic-font}',
     TrackLabel = '{\\blur0\\bord0.5\\1c&HFFFFFF&\\3c&H000000&\\fs18\\fn' .. user_opts.font .. '}',
-    -- 硬解标识比 AUD/SUB 小一号：它是状态指示，不是按钮
-    HwdecLabel = '{\\blur0\\bord0.5\\1c&HFFFFFF&\\3c&H000000&\\fs14\\fn' .. user_opts.font .. '}',
+    -- 硬解标识比 AUD/SUB 小一号：它是状态指示，不是按钮；浅黄，和右边信息行同色系
+    HwdecLabel = '{\\blur0\\bord0.5\\1c&HB8F2FF&\\3c&H000000&\\fs14\\fn' .. user_opts.font .. '}',
+    -- 媒体信息行（编码/分辨率/帧率/声道）：浅黄纯信息，比 AUD/SUB 小一号，不可点
+    InfoLabel = '{\\blur0\\bord0.5\\1c&HB8F2FF&\\3c&H000000&\\fs15\\fn' .. user_opts.font .. '}',
     Time = '{\\blur0\\bord0\\1c&HFFFFFF&\\3c&H000000&\\fs17\\fn' .. user_opts.font .. '}',
     Tooltip = '{\\blur1\\bord0.5\\1c&HFFFFFF&\\3c&H000000&\\fs18\\fn' .. user_opts.font .. '}',
     Title = '{\\blur1\\bord0.5\\1c&HFFFFFF&\\3c&H0\\fs19\\q2\\fn' .. user_opts.font .. '}',
@@ -334,6 +337,115 @@ function fit_text_px(s, maxw, fs)
         chars[#chars] = nil
     end
     return table.concat(chars) .. '...'
+end
+
+-- 媒体信息行：视频编码 / 分辨率 / 帧率 / 音频编码 / 原始声道数→输出声道数
+-- 只放「一眼看清」的短标签，完整参数挂在悬浮提示上；宽度不够时逐级降级，
+-- 绝不压到中间的播放按钮组。
+local codec_short = {
+    h264 = 'H.264', hevc = 'HEVC', av1 = 'AV1', vp9 = 'VP9', vp8 = 'VP8',
+    mpeg2video = 'MPEG-2', mpeg4 = 'MPEG-4', vc1 = 'VC-1', theora = 'Theora',
+    prores = 'ProRes', dvvideo = 'DV',
+    aac = 'AAC', ac3 = 'AC3', eac3 = 'EAC3', dts = 'DTS', truehd = 'TrueHD',
+    flac = 'FLAC', mp3 = 'MP3', opus = 'Opus', vorbis = 'Vorbis', alac = 'ALAC',
+    pcm_s16le = 'PCM', pcm_s24le = 'PCM', pcm_s32le = 'PCM', pcm_bluray = 'PCM',
+}
+
+function short_codec(name)
+    if not name or name == '' then return nil end
+    return codec_short[name] or name:upper()
+end
+
+-- 整数帧率不带小数点（25fps / 60fps），缺整的保留两位（23.98fps），省字符
+function fmt_fps(fps)
+    if not fps or fps <= 0 then return nil end
+    if math.abs(fps - math.floor(fps + 0.5)) < 0.005 then
+        return string.format('%dfps', math.floor(fps + 0.5))
+    end
+    return string.format('%.2ffps', fps)
+end
+
+-- 拆出可单独取舍的片段，返回 {video=, vcodec=, vres=, audio=, vd=, ad=}
+function media_info_groups()
+    local g = {}
+    local v = mp.get_property_native('current-tracks/video')
+    if v and v.id ~= nil then
+        local seg = {}
+        g.vcodec = short_codec(v.codec)
+        local w = mp.get_property_number('width') or v['demux-w']
+        local h = mp.get_property_number('height') or v['demux-h']
+        if w and h then g.vres = string.format('%d×%d', w, h) end
+        local fps = mp.get_property_number('estimated-vf-fps')
+        if not fps or fps <= 0 then fps = mp.get_property_number('container-fps') end
+        local vfps = fmt_fps(fps)
+        for _, s in ipairs({g.vcodec, g.vres, vfps}) do
+            if s then seg[#seg + 1] = s end
+        end
+        if #seg > 0 then g.video = table.concat(seg, ' ') end
+        g.vd = v['codec-desc'] or v.codec
+        g.vw, g.vh, g.vfps = w, h, vfps
+    end
+    local a = mp.get_property_native('current-tracks/audio')
+    if a and a.id ~= nil then
+        local seg = {}
+        g.acodec = short_codec(a.codec)
+        local dch = a['demux-channel-count'] or a['channel-count']
+        -- 输出声道数必须看 AO 而不是解码器：WASAPI 共享模式下系统混音器会把 5.1/7.1 压成 2ch，
+        -- audio-params 报的是解码后（8），audio-out-params 才是真正送去声卡的（2）。
+        local och = mp.get_property_number('audio-out-params/channel-count')
+        if not och or och <= 0 then och = mp.get_property_number('audio-params/channel-count') end
+        if dch then
+            g.ch = string.format('%d→%d', dch, och or dch)
+            g.dch, g.och = dch, och or dch
+        end
+        for _, s in ipairs({g.acodec, g.ch}) do
+            if s then seg[#seg + 1] = s end
+        end
+        if #seg > 0 then g.audio = table.concat(seg, ' ') end
+        g.ad = a['codec-desc'] or a.codec
+    end
+    return g
+end
+
+-- 信息行从 H/W 右边 165 开始，到居中按钮组左边界为止
+function media_info_maxwidth()
+    local resx = osc_param.playresx or 0
+    local offset = user_opts.showjump and 60 or 0
+    return (resx / 2 - 120 - offset - 15) - 165
+end
+
+function media_info_text()
+    local g = media_info_groups()
+    local cands = {}
+    if g.video and g.audio then cands[#cands + 1] = g.video .. '  ' .. g.audio end
+    if g.video then cands[#cands + 1] = g.video end
+    if g.vcodec and g.vres then cands[#cands + 1] = g.vcodec .. ' ' .. g.vres end
+    if g.audio then cands[#cands + 1] = g.audio end
+    if g.vcodec then cands[#cands + 1] = g.vcodec end
+    local maxw = media_info_maxwidth()
+    for _, s in ipairs(cands) do
+        if text_width_px(s, 15) <= maxw then return s end
+    end
+    return ''
+end
+
+function media_info_tooltip()
+    local g = media_info_groups()
+    local out = {}
+    if g.video then
+        out[#out + 1] = string.format('视频 %s', g.vd or '?')
+        if g.vw and g.vh then
+            out[#out + 1] = string.format('%d×%d', g.vw, g.vh)
+        end
+        if g.vfps then out[#out + 1] = g.vfps end
+    end
+    if g.audio then
+        out[#out + 1] = string.format('音频 %s', g.ad or '?')
+        if g.dch then out[#out + 1] = string.format('声道 %d→%d', g.dch, g.och) end
+    end
+    local hw = mp.get_property('hwdec-current') or 'no'
+    out[#out + 1] = (hw ~= '' and hw ~= 'no') and ('硬解 ' .. hw) or '软解 lavc'
+    return table.concat(out, ' · ')
 end
 
 function set_virt_mouse_area(x0, y0, x1, y1, name)
@@ -1729,18 +1841,18 @@ layouts = function ()
     local offset = showjump and 60 or 0
     
     --
-    -- Volumebar
+    -- Volumebar（音量整体移到右侧：喇叭在左、滑块在右，后面接 ⓘ 和全屏）
     --
     lo = new_element('volumebarbg', 'box')
-    lo.visible = (osc_param.playresx >= 750) and user_opts.volumecontrol
+    lo.visible = (osc_param.playresx >= 900) and user_opts.volumecontrol
     lo = add_layout('volumebarbg')
-    lo.geometry = {x = 155, y = refY - 40, an = 4, w = 80, h = 2}
+    lo.geometry = {x = osc_geo.w - 205, y = refY - 40, an = 4, w = 80, h = 2}
     lo.layer = 13
     lo.style = osc_styles.VolumebarBg
 
     
     lo = add_layout('volumebar')
-    lo.geometry = {x = 155, y = refY - 40, an = 4, w = 80, h = 8}
+    lo.geometry = {x = osc_geo.w - 205, y = refY - 40, an = 4, w = 80, h = 8}
     lo.style = osc_styles.VolumebarFg
     lo.slider.gap = 3
     lo.slider.tooltip_style = osc_styles.Tooltip
@@ -1805,7 +1917,7 @@ layouts = function ()
     lo.visible = (osc_param.playresx >= 600)
 
     lo = add_layout('vol_ctrl')
-    lo.geometry = {x = 137, y = refY - 40, an = 5, w = 24, h = 24}
+    lo.geometry = {x = osc_geo.w - 228, y = refY - 40, an = 5, w = 24, h = 24}
     lo.style = osc_styles.Ctrl3
     lo.visible = (osc_param.playresx >= 650)
 
@@ -1820,9 +1932,14 @@ layouts = function ()
     lo.visible = (osc_param.playresx >= 600)
 
     lo = add_layout('hwdec')
-    lo.geometry = {x = osc_geo.w - 132, y = refY - 40, an = 5, w = 40, h = 24}
+    lo.geometry = {x = 137, y = refY - 40, an = 5, w = 40, h = 24}
     lo.style = osc_styles.HwdecLabel
     lo.visible = (osc_param.playresx >= 620)
+
+    -- 信息行：H/W 右边起排，宽度不够时由 media_info_text() 自行降级
+    lo = add_layout('mediainfo')
+    lo.geometry = {x = 165, y = refY - 40, an = 4, w = 250, h = 24}
+    lo.style = osc_styles.InfoLabel
     
     geo = { x = 25, y = refY - 132, an = 1, w = osc_geo.w - 50, h = 48 }
     lo = add_layout('title')
@@ -2152,6 +2269,13 @@ function osc_init()
         return '软件解码：lavc'
     end
 
+    --mediainfo: 视频编码/分辨率/帧率/音频编码/声道，纯信息（不可点），悬浮看完整参数
+    ne = new_element('mediainfo', 'button')
+    ne.visible = user_opts.mediainfo and (osc_param.playresx >= 1000)
+    ne.content = function () return media_info_text() end
+    ne.tooltip_style = osc_styles.Tooltip
+    ne.tooltipF = function () return media_info_tooltip() end
+
     --tog_info: MyMPC uses the right-click menu's "媒体属性" entry
     ne = new_element('tog_info', 'button')
     ne.content = icons.info
@@ -2278,7 +2402,7 @@ function osc_init()
 
     --volumebar
     ne = new_element('volumebar', 'slider')
-    ne.visible = (osc_param.playresx >= 700) and user_opts.volumecontrol
+    ne.visible = (osc_param.playresx >= 900) and user_opts.volumecontrol
     ne.enabled = (get_track('audio')>0)
     ne.slider.markerF = function ()
         return {}
@@ -2935,6 +3059,8 @@ update_duration_watch()
 mp.register_event('shutdown', shutdown)
 mp.register_event('start-file', request_init)
 mp.observe_property('track-list', nil, request_init)
+-- AO 参数（含实际输出声道数）在解码器之后才就绪，到了就重绘一次信息行
+mp.observe_property('audio-out-params', 'native', function () request_tick() end)
 mp.observe_property('playlist', nil, request_init)
 mp.observe_property("chapter-list", "native", function(_, list)
     list = list or {}  -- safety, shouldn't return nil

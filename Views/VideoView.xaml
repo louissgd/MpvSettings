@@ -37,6 +37,21 @@
             </StackPanel>
         </controls:SettingCard>
 
+        <!-- 独立成卡：上面那张全是「HDR 开启 / 直通显示器」的设置，这一张只服务
+             「SDR 桌面 + HDR 片源」这一种组合，混在一起容易被当成 HDR 屏的调法。 -->
+        <controls:SettingCard Title="SDR 屏 · HDR 转 SDR">
+            <StackPanel>
+                <controls:OptionRow Title="HDR→SDR 提亮强度" Description="仅在「HDR 转 SDR」时生效；直通显示器时置灰。推荐保持「关闭」：不额外设任何属性，由 mpv 按显示器报告的峰值做色调映射并随场景自适应，能跟着片源自动调整。0.5～1.0 是手动固定目标峰值（100/70/55/40）再叠加提亮，数字越大提亮越多；不同片源、不同显示器结果差异很大，本程序不做推荐，请自行对比测试。注意降峰值会把整条曲线压向亮端：暗部抬升最明显，高光同时变亮、更易饱和。改动需重启播放器生效">
+                    <ComboBox Style="{StaticResource DarkComboBox}"
+                              ItemsSource="{Binding HdrSdrOptions}"
+                              SelectedIndex="{Binding HdrSdrIndex, Mode=TwoWay}"
+                              IsEnabled="{Binding HdrSdrInteractive}" />
+                </controls:OptionRow>
+                <controls:OptionRow Title="适用场景" IsNote="True"
+                                    Description="Windows 桌面 HDR 关闭（SDR 模式）+ 播放 HDR 片源，即上方「HDR 模式」为「HDR 转 SDR」时。桌面开着 HDR、走直通显示器时本卡档位置灰，提亮不参与输出。「关闭」是唯一推荐项——它自适应片源与显示器；其余档位没有通用最优值，需按自己的片源和屏自行测试后决定。SDR 屏上优先直接播放 SDR 版片源，HDR 转 SDR 不存在公认最优解，本卡档位只当个人偏好用" />
+            </StackPanel>
+        </controls:SettingCard>
+
         <controls:SettingCard Title="NVIDIA RTX 视频增强">
             <StackPanel>
                 <controls:OptionRow Title="RTX 超分辨率（VSR）" Description="默认打开。低分辨率片源由 NVIDIA 驱动做 AI 放大；超过下方上限、或画面以 100% / 更小尺寸显示（无放大）时自动跳过——与 MPC Video Renderer 策略一致：放大窗口才生效，NV App 里「超分辨率」指示灯才会亮。需 RTX 20 系以上显卡并在 NVIDIA App 里开启「超分辨率」。改动需重启播放器">

@@ -170,12 +170,13 @@ public static class WritePlanBuilder
         {
             // 已开启且文件都在时不制造整文件重写条目；缺文件、刚从原生切回来、
             // 或恢复默认/导入（ForceAll）时把 EXE 里的出厂版写回。
-            if (baseline.Changed(d, "CustomOsc") ||
+            string oscConf = OscConfFor(d);
+            if (baseline.Changed(d, "CustomOsc", "OscInfo") ||
                 !SameText(s.Locator.OscLua, OscLuaSource()) ||
-                !SameText(s.Locator.OscConf, OscConfSource()))
+                !SameText(s.Locator.OscConf, oscConf))
             {
                 AddOscAsset(OscLuaLabel, s.Locator.OscLua, OscLuaSource(), "OSC 脚本");
-                AddOscAsset(OscConfLabel, s.Locator.OscConf, OscConfSource(), "OSC 选项");
+                AddOscAsset(OscConfLabel, s.Locator.OscConf, oscConf, "OSC 选项");
             }
         }
         else
@@ -257,6 +258,20 @@ public static class WritePlanBuilder
             else
                 Group(HdrLabel, hdrPath, h, "HDR 模式", HdrKeys, HdrModes[hdr],
                       "HdrModeIndex", "HdrModeCustom");
+        }
+
+        // HDR→SDR 提亮强度：hdr-autoswitch.conf 的 tonemap_strength（0 / 0.6 / 0.8 / 1.0），
+        // 由 lua 在「tonemap + 系统 HDR 关闭 + HDR 片源」时换算成 target-trc/target-peak。
+        // 与「HDR 模式」同文件但独立成键，互不覆盖（模式只管理 mode 那四键）。
+        int hdrSdr = d.HdrSdrIndex;
+        if (baseline.Changed(d, "HdrSdrIndex", "HdrSdrCustom") &&
+            !Guarded(d, baseline, plan, "HdrSdrCustom", "HDR→SDR 提亮强度"))
+        {
+            if (hdrSdr < 0 || hdrSdr >= SettingsDraft.HdrSdrValues.Length)
+                plan.Blockers.Add("HDR→SDR 提亮强度索引越界，已阻止写入");
+            else
+                Put(HdrLabel, hdrPath, h, "tonemap_strength", SettingsDraft.HdrSdrValues[hdrSdr],
+                    "HdrSdrIndex", "HdrSdrCustom", "HDR→SDR 提亮强度");
         }
 
         int tone = d.ToneIndex;
@@ -828,6 +843,22 @@ public static class WritePlanBuilder
         using var sr = new StreamReader(st, Encoding.UTF8);
         _oscConf = sr.ReadToEnd().Replace("\r\n", "\n").TrimEnd('\n') + "\n";
         return _oscConf;
+    }
+
+    /// <summary>
+    /// 1.1.3：改版 OSC 选项的最终内容。除内嵌出厂的 font=Arial 外，多一行受管键
+    /// mediainfo=y/n（「显示更多信息」）。旧行先全部清掉再补，避免同名键累积成两行。
+    /// </summary>
+    private static string OscConfFor(SettingsDraft d)
+    {
+        var lines = OscConfSource().Replace("\r\n", "\n").Split('\n')
+            .Where(l => !l.TrimStart().StartsWith("mediainfo", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        while (lines.Count > 0 && lines[lines.Count - 1].Length == 0) lines.RemoveAt(lines.Count - 1);
+        lines.Add(string.Empty);
+        lines.Add("# 显示更多信息（视频编码/分辨率/帧率/音频编码/声道），默认开");
+        lines.Add("mediainfo=" + (d.OscInfo ? "yes" : "no"));
+        return string.Join("\n", lines) + "\n";
     }
 
     /// <summary>
