@@ -49,6 +49,13 @@ public sealed class SettingsDraft : ObservableObject
     internal static readonly string[] HdrModeLabels = { "直通显示器（默认）", "HDR 转 SDR" };
     // 2026-11-19 定稿：去掉 0.5 档，0.6=纯 inverse(con0)。峰值 2000nits / DisplayHDR 1400 实测、HDR10/DV 通用。
     internal static readonly string[] ToneLabels = { "关闭（默认）", "0.6", "0.8", "1.0" };
+    // HDR→SDR 提亮强度：写 hdr-autoswitch.conf 的 tonemap_strength（0 / 0.6 / 0.8 / 1.0）。
+    // 0.5=target-peak 100（提亮最少）、0.6=70、0.8=55、1.0=40，均在 SDR 目标下实测。
+    // 默认「关」（2026-12-05 用户拍板）：缺键不静默改画，提亮需显式选档。
+    // 只有「关」是推荐项——它按显示器峰值动态映射并随场景自适应，不依赖片源与屏。
+    // 0.5–1.0 是手调起点，效果随片源/显示器大幅变化，界面上不做任何推荐，只提示自行测试。
+    internal static readonly string[] HdrSdrValues = { "0", "0.5", "0.6", "0.8", "1.0" };
+    internal static readonly string[] HdrSdrLabels = { "关闭（默认）", "0.5", "0.6", "0.8", "1.0" };
     internal static readonly string[] LevelsValues = { "full", "limited" };
     internal static readonly string[] LevelsLabels = { "PC 0–255（默认）", "TV 16–235" };
     internal static readonly string[] ChannelsValues = { "auto", "auto-safe", "stereo", "mono" };
@@ -108,6 +115,7 @@ public sealed class SettingsDraft : ObservableObject
     // 反推以脚本文件是否存在为准：mpv 只要发现用户脚本同名 osc.lua，内置 OSC 就不会加载，
     // 所以单看 mpv.conf 的 osc= 会误判实际界面。
     private bool _customOsc = true;
+    private bool _oscInfo = true;
     // 1.0.8 起封面口径（对齐 MPC-HC）：
     //   打开音频 → 窗口按封面原始尺寸（100%）打开，超过「封面窗口上限」才缩
     //   拖动边框 → 封面随窗口等比缩放（video-unscaled=no），只保比例、不锁窗口比例
@@ -143,6 +151,7 @@ public sealed class SettingsDraft : ObservableObject
     // 该态下色调修复必须置灰 + 显示关闭 + 配置真关闭（2026-11-17 用户拍板）。
     private string _hdrRawMode = "passthrough";
     private int _toneIndex; private bool _toneCustom; private string[] _toneOptions = ToneLabels;
+    private int _hdrSdrIndex = 0; private bool _hdrSdrCustom; private string[] _hdrSdrOptions = HdrSdrLabels;
     private int _videoLevelsIndex; private bool _videoLevelsCustom; private string[] _videoLevelsOptions = LevelsLabels;
     private bool _onlyFullscreen;
 
@@ -158,8 +167,8 @@ public sealed class SettingsDraft : ObservableObject
     private bool _keepWindowAspect;
 
     // NVIDIA RTX 视频增强（1.0.2）：都写 script-opts/MyMPC.conf，由 MyMPC_ui.lua 执行。
-    // VSR 默认开、上限 1080p（MPCVR 同款）；RTX HDR 默认关，因为它要求 Windows HDR 开启，
-    // 在 SDR 桌面上强开会把 SDR 内容按 PQ 输出导致画面洗白（mpv#17800）。
+    // VSR 默认开、上限 1080p（MPCVR 同款）；RTX HDR 默认开——驱动只吃 SDR 源、HDR 源一律跳过，
+    // 再叠桌面 HDR 判据兜底，不会把 SDR 内容按 PQ 输出（mpv#17800 那种洗白已规避）。
     private bool _rtxVsr = true, _rtxHdr = true;
     private int _rtxVsrLimitIndex = 2;   // 1080p
     private int _rtxHdrPeakIndex = 3;    // 1000 nit
@@ -235,6 +244,11 @@ public sealed class SettingsDraft : ObservableObject
     public bool OsdProgress { get => _osdProgress; set => Set(ref _osdProgress, value); }
     /// <summary>改版 OSC（ModernX）。默认开；关闭时回到 mpv 内置 OSC。</summary>
     public bool CustomOsc { get => _customOsc; set => Set(ref _customOsc, value); }
+    /// <summary>
+    /// 显示更多信息（1.1.3）：改版 OSC 里 AUD/SUB 右侧那行黄色文字——
+    /// 视频编码 / 分辨率 / 帧率 / 音频编码 / 声道 n→n。script-opts/osc.conf: mediainfo，默认开。
+    /// </summary>
+    public bool OscInfo { get => _oscInfo; set => Set(ref _oscInfo, value); }
     public bool CoverOriginal { get => _coverOriginal; set => Set(ref _coverOriginal, value); }
     public double CoverMax { get => _coverMax; set => Set(ref _coverMax, value); }
     public bool NoArtUi { get => _noArtUi; set => Set(ref _noArtUi, value); }
@@ -264,6 +278,7 @@ public sealed class SettingsDraft : ObservableObject
             if (!Set(ref _hdrModeIndex, value)) return;
             OnPropertyChanged(nameof(ToneLockedBySdr));
             OnPropertyChanged(nameof(ToneInteractive));
+            OnPropertyChanged(nameof(HdrSdrInteractive));
             // 切到 HDR转SDR 时，界面上的色调增强档位强制归「关闭」
             if (_hdrModeIndex == 1) ToneIndex = 0;
         }
@@ -286,6 +301,7 @@ public sealed class SettingsDraft : ObservableObject
             OnPropertyChanged(nameof(HdrModeInteractive));
             OnPropertyChanged(nameof(ToneLockedBySdr));
             OnPropertyChanged(nameof(ToneInteractive));
+            OnPropertyChanged(nameof(HdrSdrInteractive));
             OnPropertyChanged(nameof(OnlyFullscreenInteractive));
         }
     }
@@ -321,6 +337,17 @@ public sealed class SettingsDraft : ObservableObject
         set { if (Set(ref _toneCustom, value)) OnPropertyChanged(nameof(ToneInteractive)); }
     }
     public string[] ToneOptions { get => _toneOptions; set => Set(ref _toneOptions, value); }
+
+    /// <summary>HDR→SDR 提亮强度：0=关（默认，随片源与显示器自适应）/0.5/0.6/0.8/1.0，数字越大提亮越多。</summary>
+    public int HdrSdrIndex { get => _hdrSdrIndex; set => Set(ref _hdrSdrIndex, value); }
+    public bool HdrSdrCustom
+    {
+        get => _hdrSdrCustom;
+        set { if (Set(ref _hdrSdrCustom, value)) OnPropertyChanged(nameof(HdrSdrInteractive)); }
+    }
+    public string[] HdrSdrOptions { get => _hdrSdrOptions; set => Set(ref _hdrSdrOptions, value); }
+    /// <summary>是否可交互：只有实际会走 tonemap（无 HDR 显示器 / 模式=转SDR / 自定义 tonemap）时才有意义。</summary>
+    public bool HdrSdrInteractive => ToneLockedBySdr && !_hdrSdrCustom;
 
     public int VideoLevelsIndex { get => _videoLevelsIndex; set => Set(ref _videoLevelsIndex, value); }
     public bool VideoLevelsCustom { get => _videoLevelsCustom; set => Set(ref _videoLevelsCustom, value); }
@@ -668,6 +695,9 @@ public sealed class SettingsDraft : ObservableObject
         OsdProgress = !string.Equals(o.Get("osd_progress", "yes"), "no", StringComparison.OrdinalIgnoreCase);
         // 1.1.0：脚本存在即改版 OSC 生效（用户脚本同名 osc.lua 会压过 mpv 内置脚本）。
         CustomOsc = File.Exists(s.Locator.OscLua);
+        // 1.1.3：显示更多信息。只有显式写 mediainfo=no 才算关闭；缺键按出厂默认「开启」
+        string mi = ConfFile.Load(s.Locator.OscConf).Get("mediainfo", "yes");
+        OscInfo = !string.Equals(mi, "no", StringComparison.OrdinalIgnoreCase);
 
         // 只有显式写 no_art_ui=no 才算用户关闭；文件未创建按出厂默认「开启」
         NoArtUi = !string.Equals(o.Get("no_art_ui", "yes"), "no", StringComparison.OrdinalIgnoreCase);
@@ -709,6 +739,24 @@ public sealed class SettingsDraft : ObservableObject
         else SetCombo(ref _toneOptions, ref _toneCustom, ref _toneIndex,
             ToneLabels, true, ToneLabels.Length, nameof(ToneOptions), nameof(ToneCustom), nameof(ToneIndex),
             $"inverse={inv}, contrast={m.Get("contrast", "0")}");
+
+        // HDR→SDR 提亮强度：缺键按出厂「关」（2026-12-05 用户拍板，默认不动画面）。
+        // 提亮属个人口味，需用户显式选档；缺键=关，不让缺键静默改画。
+        string ts = h.Get("tonemap_strength", "0").Trim();
+        int hs = ts switch
+        {
+            "0" or "0.0" or "no" => 0,
+            "0.5" => 1,
+            "0.6" => 2,
+            "0.8" => 3,
+            "1" or "1.0" or "yes" => 4,
+            _ => -1,
+        };
+        if (hs >= 0) SetCombo(ref _hdrSdrOptions, ref _hdrSdrCustom, ref _hdrSdrIndex,
+            HdrSdrLabels, false, hs, nameof(HdrSdrOptions), nameof(HdrSdrCustom), nameof(HdrSdrIndex));
+        else SetCombo(ref _hdrSdrOptions, ref _hdrSdrCustom, ref _hdrSdrIndex,
+            HdrSdrLabels, true, HdrSdrLabels.Length, nameof(HdrSdrOptions), nameof(HdrSdrCustom), nameof(HdrSdrIndex),
+            $"tonemap_strength={ts}");
 
         // HDR转SDR 时色调修复必须关闭：盘上若有残留档位，界面显示成「关闭」，
         // 写盘时由 WritePlanBuilder 强制把四键清零（用户 2026-11-17 拍板：配置真关闭）。
@@ -823,6 +871,7 @@ public sealed class SettingsDraft : ObservableObject
         HwdecOptions = HwdecLabels; HwdecCustom = false; HwdecIndex = 3; // d3d11va 零拷贝
         Deinterlace = true; LoopFile = true; SavePosition = false; SkipDiscMenu = false;
         SubsMatchOsLanguage = true; SubsFallbackForced = false; SubAutoReload = true; OsdProgress = true; CustomOsc = true;
+        OscInfo = true;
         SubFont = "Microsoft YaHei"; SubColor = "#FFFFFFFF";
         SubFontSize = 48; SubLineSpacing = 0; SubBold = false; SubItalic = false;
         SubOutlineSize = 1; SubShadowOffset = 0; SubMarginX = 19; SubMarginY = 34;
@@ -835,6 +884,7 @@ public sealed class SettingsDraft : ObservableObject
     {
         HdrModeOptions = HdrModeLabels; HdrModeCustom = false; HdrModeIndex = 0;
         ToneOptions = ToneLabels; ToneCustom = false; ToneIndex = 0;
+        HdrSdrOptions = HdrSdrLabels; HdrSdrCustom = false; HdrSdrIndex = 0;
         VideoLevelsOptions = LevelsLabels; VideoLevelsCustom = false; VideoLevelsIndex = 0;
         OnlyFullscreen = false;
         KeepWindowAspect = false;
