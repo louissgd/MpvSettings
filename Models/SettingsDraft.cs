@@ -96,6 +96,11 @@ public sealed class SettingsDraft : ObservableObject
     // ---------------- 页 A · 播放 ----------------
     private int _hwdecIndex; private bool _hwdecCustom; private string[] _hwdecOptions = HwdecLabels;
     private bool _deinterlace = true, _loopFile = true, _savePosition, _subsMatchOsLanguage = true, _subsFallbackForced;
+    // 1.1.4：同目录播放列表（PotPlayer 式）。由 scripts/MyMPC_autolist.lua 按文件名判相关性
+    // 自动建表（mpv.conf 恒 autocreate-playlist=no），开关落在 script-opts/MyMPC_autolist.conf
+    // 的 enabled。出厂默认开：单曲循环（loop-file=inf）开着时列表不推进，等于没影响；
+    // 关掉单曲循环立刻变成连播。
+    private bool _autoPlaylist = true;
     // 1.1.0：跳过 DVD/蓝光原盘菜单，直接播正片（mpv.conf: disc-menu）。
     // 本来靠 mpv.conf 的 [ifo-menu] / [bd-menu] 两个 profile-cond 按扩展名打开菜单；
     // 1.1.0 改成单一全局键 disc-menu=yes/no：该键只对 dvdnav / bluray 流生效，
@@ -166,6 +171,11 @@ public sealed class SettingsDraft : ObservableObject
     // true = mpv 原生行为，窗口被强制保持视频比例，永远没有黑边。
     private bool _keepWindowAspect;
 
+    // 拖动窗口时是否吸附到屏幕边缘与其它窗口（mpv.conf: snap-window，Windows 专有）。
+    // false = 自由拖动（本包默认，与 MPC-HC/BE、PotPlayer 的出厂状态一致）；
+    // true = 窗口靠近屏幕边缘时自动贴边对齐。
+    private bool _snapWindow;
+
     // NVIDIA RTX 视频增强（1.0.2）：都写 script-opts/MyMPC.conf，由 MyMPC_ui.lua 执行。
     // VSR 默认开、上限 1080p（MPCVR 同款）；RTX HDR 默认开——驱动只吃 SDR 源、HDR 源一律跳过，
     // 再叠桌面 HDR 判据兜底，不会把 SDR 内容按 PQ 输出（mpv#17800 那种洗白已规避）。
@@ -233,6 +243,9 @@ public sealed class SettingsDraft : ObservableObject
 
     public bool Deinterlace { get => _deinterlace; set => Set(ref _deinterlace, value); }
     public bool LoopFile { get => _loopFile; set => Set(ref _loopFile, value); }
+    /// <summary>同目录自动播放列表。由 scripts/MyMPC_autolist.lua 执行（按文件名判相关性），
+    /// 开关写 script-opts/MyMPC_autolist.conf 的 enabled，默认开。</summary>
+    public bool AutoPlaylist { get => _autoPlaylist; set => Set(ref _autoPlaylist, value); }
     public bool SavePosition { get => _savePosition; set => Set(ref _savePosition, value); }
     /// <summary>跳过 DVD/蓝光原盘菜单，直接播正片。mpv.conf: disc-menu，默认关（=显示菜单）。</summary>
     public bool SkipDiscMenu { get => _skipDiscMenu; set => Set(ref _skipDiscMenu, value); }
@@ -363,6 +376,13 @@ public sealed class SettingsDraft : ObservableObject
     /// 注意它只管「窗口矩形」，画面比例由 --keepaspect 另行控制，两者是两件事。
     /// </summary>
     public bool KeepWindowAspect { get => _keepWindowAspect; set => Set(ref _keepWindowAspect, value); }
+
+    /// <summary>
+    /// mpv.conf: snap-window（仅 Windows）。true = 拖动窗口靠近屏幕边缘时自动吸附对齐；
+    /// false = 自由拖动。mpv 出厂就是 no，本包默认也保持关，与其它播放器一致。
+    /// 只在「下一次拖动」生效，不必重启播放器。
+    /// </summary>
+    public bool SnapWindow { get => _snapWindow; set => Set(ref _snapWindow, value); }
 
     /// <summary>NVIDIA RTX 超分辨率：默认开，上限由 RtxVsrLimitIndex 决定。</summary>
     public bool RtxVsr
@@ -660,6 +680,11 @@ public sealed class SettingsDraft : ObservableObject
             v => HwdecOptions = v, v => HwdecCustom = v, v => HwdecIndex = v);
         Deinterlace = ParseBool(m.Get("deinterlace", "yes"), true);
         LoopFile = m.Get("loop-file", "inf") == "inf";
+        // 1.1.4：自动建表改由 scripts/MyMPC_autolist.lua 接管（按文件名判相关性），
+        // 开关落在 script-opts/MyMPC_autolist.conf 的 enabled。
+        // 老配置没有这个文件时回退看 autocreate-playlist：只有显式 no 才算关，
+        // filter / same 都视为开（仍是自动建表，只是当时范围更宽）。
+        AutoPlaylist = ReadAutoListEnabled(s, m);
         SavePosition = ParseBool(m.Get("save-position-on-quit", "no"), false);
         // 1.1.0：缺键按本包出厂默认「显示菜单」（yes）。老配置里 disc-menu 只出现在
         // [ifo-menu] / [bd-menu] 两个 profile 段里，ConfFile 解析会取到那段的值（yes），
@@ -775,6 +800,9 @@ public sealed class SettingsDraft : ObservableObject
         // 键缺失按本包出厂默认（false = 不锁窗口比例），不是 mpv 原生默认的 yes
         KeepWindowAspect = ParseBool(m.Get("keepaspect-window", "no"), false);
 
+        // snap-window 缺键按 mpv 出厂默认 no（= 不吸附），与本包默认一致
+        SnapWindow = ParseBool(m.Get("snap-window", "no"), false);
+
         // NVIDIA RTX 视频增强（1.0.2）：缺键按出厂默认。两个开关默认都开——
         // RTX HDR 只吃 SDR 源（HDR 源驱动自己一律跳过），加上桌面 HDR 判据兜底，可以放心开。
         // 峰值/档位越界一律落回出厂值。
@@ -869,7 +897,7 @@ public sealed class SettingsDraft : ObservableObject
     private void SetPlaybackDefaults()
     {
         HwdecOptions = HwdecLabels; HwdecCustom = false; HwdecIndex = 3; // d3d11va 零拷贝
-        Deinterlace = true; LoopFile = true; SavePosition = false; SkipDiscMenu = false;
+        Deinterlace = true; LoopFile = true; AutoPlaylist = true; SavePosition = false; SkipDiscMenu = false;
         SubsMatchOsLanguage = true; SubsFallbackForced = false; SubAutoReload = true; OsdProgress = true; CustomOsc = true;
         OscInfo = true;
         SubFont = "Microsoft YaHei"; SubColor = "#FFFFFFFF";
@@ -888,6 +916,7 @@ public sealed class SettingsDraft : ObservableObject
         VideoLevelsOptions = LevelsLabels; VideoLevelsCustom = false; VideoLevelsIndex = 0;
         OnlyFullscreen = false;
         KeepWindowAspect = false;
+        SnapWindow = false;
         RtxVsr = true; RtxHdr = true; RtxVsrLimitIndex = 2; RtxHdrPeakIndex = 3;
         _hdrRawMode = "passthrough";
         OnPropertyChanged(nameof(ToneLockedBySdr));
@@ -982,6 +1011,22 @@ public sealed class SettingsDraft : ObservableObject
     private static string Norm(string p)
         => string.IsNullOrWhiteSpace(p) ? string.Empty
            : p.Replace('\\', '/').TrimEnd('/') + "/";
+
+    /// <summary>
+    /// 同目录播放列表开关：以 script-opts/MyMPC_autolist.conf 的 enabled 为准。
+    /// 文件不存在时（老配置 / 从没应用过本版本）回退看 mpv.conf 的 autocreate-playlist：
+    /// 只有显式 no 才算关，filter / same 都视为开。
+    /// </summary>
+    private static bool ReadAutoListEnabled(ConfigSnapshot s, ConfFile m)
+    {
+        if (File.Exists(s.Locator.AutoListConf))
+        {
+            string v = ConfFile.Load(s.Locator.AutoListConf).Get("enabled", "yes");
+            return !string.Equals(v, "no", StringComparison.OrdinalIgnoreCase);
+        }
+        return !string.Equals(m.Get("autocreate-playlist", "same"), "no",
+                               StringComparison.OrdinalIgnoreCase);
+    }
 
     private static bool ParseBool(string v, bool def)
     {

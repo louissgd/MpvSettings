@@ -75,6 +75,15 @@ public sealed class ConfigLocator
     public string OscLua => Join("scripts", "osc.lua");
     public string OscConf => Join("script-opts", "osc.conf");
 
+    /// <summary>1.1.4：播放列表浮层（右键菜单「打开播放列表」调用），EXE 独占整文件写回。</summary>
+    public string PlaylistLua => Join("scripts", "MyMPC_playlist.lua");
+
+    /// <summary>1.1.4：同名过滤自动建表脚本（取代 mpv 原生 autocreate-playlist=same），EXE 独占写回。</summary>
+    public string AutoListLua => Join("scripts", "MyMPC_autolist.lua");
+
+    /// <summary>1.1.4：上式脚本的开关，只有一行 enabled=yes/no。由「同目录播放列表」开关写。</summary>
+    public string AutoListConf => Join("script-opts", "MyMPC_autolist.conf");
+
     /// <summary>BassMax 原厂面板（DShow 滤镜自带的属性页）。找不到就禁用逃生口按钮，不猜路径。</summary>
     public string BassMaxPanel
     {

@@ -414,37 +414,39 @@ function media_info_maxwidth()
     return (resx / 2 - 120 - offset - 15) - 165
 end
 
+-- 放不下的部分补「 …」提示还能悬浮看；4:3 窄窗连一行都塞不下时只留一个「…」，
+-- 保证鼠标划过去仍能触发提示，不至于整行消失、看不出这里还有东西。
 function media_info_text()
     local g = media_info_groups()
     local cands = {}
     if g.video and g.audio then cands[#cands + 1] = g.video .. '  ' .. g.audio end
     if g.video then cands[#cands + 1] = g.video end
     if g.vcodec and g.vres then cands[#cands + 1] = g.vcodec .. ' ' .. g.vres end
+    if g.vres then cands[#cands + 1] = g.vres end
     if g.audio then cands[#cands + 1] = g.audio end
     if g.vcodec then cands[#cands + 1] = g.vcodec end
     local maxw = media_info_maxwidth()
-    for _, s in ipairs(cands) do
-        if text_width_px(s, 15) <= maxw then return s end
+    for i, cand in ipairs(cands) do
+        -- i == 1 是「该文件全部可用信息」的最完整形态，放得下就没遗漏；
+        -- 其余候选都砍掉了内容，一律补「 …」——省略号也参与宽度判定，
+        -- 否则 4:3 窄窗下会顶到中间的上一首按钮上
+        local suffix = (i == 1) and '' or ' …'
+        if text_width_px(cand .. suffix, 15) <= maxw then return cand .. suffix end
     end
+    if #cands > 0 and text_width_px('…', 15) <= maxw then return '…' end
     return ''
 end
 
+-- 悬浮只给「一行放不下时被砍掉的那部分」，用短名（codec-desc 的全称太长，会再次溢出）。
+-- 完整名称与逐项参数走右下角 i 按钮的「媒体属性」，这里不重复。
 function media_info_tooltip()
     local g = media_info_groups()
     local out = {}
-    if g.video then
-        out[#out + 1] = string.format('视频 %s', g.vd or '?')
-        if g.vw and g.vh then
-            out[#out + 1] = string.format('%d×%d', g.vw, g.vh)
-        end
-        if g.vfps then out[#out + 1] = g.vfps end
-    end
-    if g.audio then
-        out[#out + 1] = string.format('音频 %s', g.ad or '?')
-        if g.dch then out[#out + 1] = string.format('声道 %d→%d', g.dch, g.och) end
-    end
+    if g.video then out[#out + 1] = g.video end
+    if g.audio then out[#out + 1] = g.audio end
+    if #out == 0 then return '' end
     local hw = mp.get_property('hwdec-current') or 'no'
-    out[#out + 1] = (hw ~= '' and hw ~= 'no') and ('硬解 ' .. hw) or '软解 lavc'
+    out[#out + 1] = (hw ~= '' and hw ~= 'no') and ('硬解 ' .. hw) or ('软解 lavc')
     return table.concat(out, ' · ')
 end
 
@@ -1938,7 +1940,9 @@ layouts = function ()
 
     -- 信息行：H/W 右边起排，宽度不够时由 media_info_text() 自行降级
     lo = add_layout('mediainfo')
-    lo.geometry = {x = 165, y = refY - 40, an = 4, w = 250, h = 24}
+    -- 宽度跟着可用空间走：固定 250 会让窄窗口下的悬浮热区压到中间按钮组上
+    lo.geometry = {x = 165, y = refY - 40, an = 4,
+                   w = math.max(40, math.min(media_info_maxwidth() + 6, 620)), h = 24}
     lo.style = osc_styles.InfoLabel
     
     geo = { x = 25, y = refY - 132, an = 1, w = osc_geo.w - 50, h = 48 }
@@ -2271,7 +2275,7 @@ function osc_init()
 
     --mediainfo: 视频编码/分辨率/帧率/音频编码/声道，纯信息（不可点），悬浮看完整参数
     ne = new_element('mediainfo', 'button')
-    ne.visible = user_opts.mediainfo and (osc_param.playresx >= 1000)
+    ne.visible = user_opts.mediainfo and (media_info_maxwidth() >= 24)
     ne.content = function () return media_info_text() end
     ne.tooltip_style = osc_styles.Tooltip
     ne.tooltipF = function () return media_info_tooltip() end

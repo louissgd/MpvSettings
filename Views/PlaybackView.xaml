@@ -18,6 +18,9 @@
                 <controls:OptionRow Title="单曲循环" Description="与快速设置里的「单曲循环」是同一个开关">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding LoopFile, Mode=TwoWay}" />
                 </controls:OptionRow>
+                <controls:OptionRow Title="同目录播放列表" Description="默认开启。双击单个媒体文件时，自动把同目录里同一部作品的文件加入播放列表：按文件名判相关性，剥掉 (PAL)、1080p、DDP5.1 这类发布标记与年份，再从 S01E02 / 第3集 处切断，剧名核心相同才收，效果接近 PotPlayer；同目录的其它作品、子文件夹、图片、压缩包不会混入。单曲循环开着时只在当前文件循环、列表不推进；关掉后播完自动接下一集，末集播完再按「播放完自动退出」处理">
+                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AutoPlaylist, Mode=TwoWay}" />
+                </controls:OptionRow>
                 <controls:OptionRow Title="保留播放进度" Description="下次打开同一个文件时从上次的位置继续播放">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding SavePosition, Mode=TwoWay}" />
                 </controls:OptionRow>
@@ -30,7 +33,7 @@
                 <controls:OptionRow Title="使用改版 OSC" Description="默认开启。改版使用 ModernX 控制条：音轨/字幕显示 AUD / SUB，信息按钮打开右键菜单里的「媒体属性」。关闭则删除改版脚本，回到 mpv 原生控制条。改动需重启播放器生效">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding CustomOsc, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="显示更多信息" Description="默认开启。在 AUD / SUB 与 H/W 右侧用浅黄小字显示：视频编码、分辨率、帧率、音频编码、声道 原始→输出（如 AAC 6→2）。宽度不足时自动缩短，窗口窄于 1000px 时整行隐藏；鼠标悬停可看完整参数与当前硬解方式。仅在「使用改版 OSC」开启时有效，改动需重启播放器生效">
+                <controls:OptionRow Title="显示更多信息" Description="默认开启。在 AUD / SUB 与 H/W 右侧用浅黄小字显示：视频编码、分辨率、帧率、音频编码、声道 原始→输出（如 AAC 6→2）。按窗口可用宽度自动分档：放不下时逐级精简并在末尾补「…」，鼠标悬停可看短版全量参数与当前硬解方式；4:3 等窄窗口至少保留「分辨率 + …」，再窄才整行隐藏。仅在「使用改版 OSC」开启时有效，改动需重启播放器生效">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding OscInfo, Mode=TwoWay}" IsEnabled="{Binding CustomOsc}" />
                 </controls:OptionRow>
             </StackPanel>
