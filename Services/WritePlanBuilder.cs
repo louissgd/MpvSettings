@@ -32,6 +32,9 @@ public static class WritePlanBuilder
     private const string ThumbLuaLabel = "scripts\\thumbnails.lua";
     private const string OscLuaLabel = "scripts\\osc.lua";
     private const string OscConfLabel = "script-opts\\osc.conf";
+    private const string PlaylistLuaLabel = "scripts\\MyMPC_playlist.lua";
+    private const string AutoListLuaLabel = "scripts\\MyMPC_autolist.lua";
+    private const string AutoListConfLabel = "script-opts\\MyMPC_autolist.conf";
 
     /// <summary>单实例命名管道。必须与 MyMPC_ui.lua 的 pipe_name 默认值一致。</summary>
     private const string PipeName = "MyMPC_mpv";
@@ -147,6 +150,11 @@ public static class WritePlanBuilder
         // 开 = auto（逐行片源不挂反交错，省一层）；关 = no。原来写 yes 会让 60fps 逐行也白做一层。
         Put(MpvLabel, mpvPath, m, "deinterlace", d.Deinterlace ? "auto" : "no", "Deinterlace");
         Put(MpvLabel, mpvPath, m, "loop-file", d.LoopFile ? "inf" : "no", "LoopFile");
+        // 1.1.4：同目录自动播放列表已交给 scripts/MyMPC_autolist.lua（按文件名判相关性）。
+        // 这里的 autocreate-playlist 必须恒为 no：留着 same / filter 时 mpv 会先建一份
+        // 整目录列表，脚本看到 playlist-count > 1 就不介入，等于回到「同目录全收」。
+        // 开关本身落到 script-opts/MyMPC_autolist.conf 的 enabled，见下方写回。
+        PutOrFill(MpvLabel, mpvPath, m, "autocreate-playlist", "no", "AutoPlaylist");
         Put(MpvLabel, mpvPath, m, "save-position-on-quit", YesNo(d.SavePosition), "SavePosition");
         // 1.1.0：跳过 DVD/蓝光原盘菜单。写的是 mpv.conf 的全局 disc-menu（缺键补齐）：
         // 该键只被 stream_dvdnav / stream_bluray 读取，普通视频不受影响，所以不需要
@@ -204,6 +212,20 @@ public static class WritePlanBuilder
                 AddOscAsset(OscConfLabel, s.Locator.OscConf, OscNativeConfSource(), "OSC 选项（原生）");
             }
         }
+
+        // 1.1.4：播放列表浮层脚本，右键菜单「打开播放列表」调它。
+        // 和「同目录播放列表」开关无关——开关关掉只是不自动建表，单文件列表照样要能看，
+        // 所以这里无条件保证盘上有这份脚本（缺文件或内容不同才写，不制造无意义重写）。
+        if (!SameText(s.Locator.PlaylistLua, PlaylistLuaSource()))
+            AddOscAsset(PlaylistLuaLabel, s.Locator.PlaylistLua, PlaylistLuaSource(), "播放列表脚本");
+
+        // 1.1.4：自动建表脚本同样无条件保证在盘上（缺文件或内容不同才写）。
+        // 开关文件只有一行 enabled，由「同目录播放列表」开关决定。
+        if (!SameText(s.Locator.AutoListLua, AutoListLuaSource()))
+            AddOscAsset(AutoListLuaLabel, s.Locator.AutoListLua, AutoListLuaSource(), "自动播放列表脚本");
+        string alConf = AutoListConfFor(d);
+        if (!SameText(s.Locator.AutoListConf, alConf))
+            AddOscAsset(AutoListConfLabel, s.Locator.AutoListConf, alConf, "自动播放列表选项");
 
         // ---- 页 A 弹窗「字幕默认样式」：整组写（缺键补齐，保证面板显示 = 实际生效） ----
         // 只作用于 SRT 等纯文本（converted）；sub-ass-override=no 时 ASS/SSA 与 SUP 位图不受影响。
@@ -327,6 +349,10 @@ public static class WritePlanBuilder
         // 拖动边框是否锁窗口比例。只管窗口矩形；画面比例由 --keepaspect 另行控制，
         // 所以关掉它不会把画面拉变形，只会出现黑边。
         Put(MpvLabel, mpvPath, m, "keepaspect-window", YesNo(d.KeepWindowAspect), "KeepWindowAspect");
+
+        // 拖动窗口是否吸附屏幕边缘（Windows 专有）。与 keepaspect-window 一样是窗口层选项，
+        // 改完即时生效于下一次拖动，但要重开窗口才不吃启动时读到的旧值。
+        Put(MpvLabel, mpvPath, m, "snap-window", YesNo(d.SnapWindow), "SnapWindow");
 
         // 1.0.2：RTX 增强的硬前提（2026-11-18 补全——之前只弹警告、不真正禁用）。
         // d3d11vpp 在 mpv 0.42 + RTX 5070 上，d3d11va / auto-copy / 纯软解都能启用驱动扩展，
@@ -798,6 +824,8 @@ public static class WritePlanBuilder
 
     private static string _lua;
     private static string _thumbLua;
+    private static string _playlistLua;
+    private static string _autoListLua;
     private static string _oscLua;
     private static string _oscConf;
     private static string _oscNativeConf;
@@ -821,6 +849,33 @@ public static class WritePlanBuilder
             return false;
         }
     }
+
+    private static string PlaylistLuaSource()
+    {
+        if (_playlistLua is not null) return _playlistLua;
+        var asm = typeof(WritePlanBuilder).Assembly;
+        using var st = asm.GetManifestResourceStream("MpvSettings.MyMPC_playlist.lua")
+            ?? throw new InvalidOperationException("内嵌的 MyMPC_playlist.lua 丢失（打包问题），拒绝写空脚本");
+        using var sr = new StreamReader(st, Encoding.UTF8);
+        _playlistLua = sr.ReadToEnd().Replace("\r\n", "\n").TrimEnd('\n') + "\n";
+        return _playlistLua;
+    }
+
+    private static string AutoListLuaSource()
+    {
+        if (_autoListLua is not null) return _autoListLua;
+        var asm = typeof(WritePlanBuilder).Assembly;
+        using var st = asm.GetManifestResourceStream("MpvSettings.MyMPC_autolist.lua")
+            ?? throw new InvalidOperationException("内嵌的 MyMPC_autolist.lua 丢失（打包问题），拒绝写空脚本");
+        using var sr = new StreamReader(st, Encoding.UTF8);
+        _autoListLua = sr.ReadToEnd().Replace("\r\n", "\n").TrimEnd('\n') + "\n";
+        return _autoListLua;
+    }
+
+    /// <summary>同目录播放列表开关文件：script-opts 只认 key=value，一行为准。</summary>
+    private static string AutoListConfFor(SettingsDraft d)
+        => "# 由 MpvSettings 生成，勿手改；对应「播放 → 同目录播放列表」开关\n"
+         + "enabled=" + (d.AutoPlaylist ? "yes" : "no") + "\n";
 
     private static string OscLuaSource()
     {

@@ -91,6 +91,9 @@
                 <controls:OptionRow Title="拖动边框时锁住窗口比例" Description="不勾（默认）：窗口可随意拉伸，画面始终保持视频比例并补黑边；勾上：窗口被强制锁成视频比例，不会出现黑边">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding KeepWindowAspect, Mode=TwoWay}" />
                 </controls:OptionRow>
+                <controls:OptionRow Title="拖动窗口时吸附屏幕边缘" Description="不勾（默认）：窗口可自由摆放；勾上：拖动时窗口四边靠近屏幕边缘（含任务栏边界）16 像素内会自动贴齐，拖离时自动松开。只吸附屏幕边缘，不吸附其它程序的窗口，与 MPC-HC / MPC-BE / PotPlayer 的窗口贴边选项同类。改完下次拖动即生效，重开播放器后稳定">
+                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding SnapWindow, Mode=TwoWay}" />
+                </controls:OptionRow>
             </StackPanel>
         </controls:SettingCard>
 

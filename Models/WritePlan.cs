@@ -210,7 +210,7 @@ public sealed class DraftBaseline
     public static readonly string[] ManagedProps =
     {
         // 页 A
-        "HwdecIndex", "HwdecCustom", "Deinterlace", "LoopFile", "SavePosition", "SkipDiscMenu",
+        "HwdecIndex", "HwdecCustom", "Deinterlace", "LoopFile", "AutoPlaylist", "SavePosition", "SkipDiscMenu",
         "SubsMatchOsLanguage", "SubsFallbackForced", "SubAutoReload", "OsdProgress", "CustomOsc", "OscInfo", "CoverOriginal", "CoverMax",
         "NoArtUi", "FitRatio", "AllowMultiInstance",
         // 页 A 弹窗「字幕样式」（只写 SRT 等纯文本；sub-ass-override=no 保护 ASS/SUP）
@@ -218,7 +218,7 @@ public sealed class DraftBaseline
         "SubOutlineSize", "SubShadowOffset", "SubMarginX", "SubMarginY", "SubProtectAss",
         // 页 B（KeepWindowAspect 是 ⑨b 新增的，漏登记会让每次保存都把它当成「改过」）
         "HdrModeIndex", "HdrModeCustom", "HdrSdrIndex", "HdrSdrCustom", "ToneIndex", "ToneCustom",
-        "VideoLevelsIndex", "VideoLevelsCustom", "OnlyFullscreen", "KeepWindowAspect",
+        "VideoLevelsIndex", "VideoLevelsCustom", "OnlyFullscreen", "KeepWindowAspect", "SnapWindow",
         // 页 B（1.0.2 RTX 增强：漏登记会让每次保存都把它当成「改过」，整文件重写 MyMPC.conf）
         "RtxVsr", "RtxHdr", "RtxVsrLimitIndex", "RtxHdrPeakIndex",
         // 页 C（VolumeCap100 / ExternalAudioAuto 是新增的，漏登记会让每次保存都当成「改过」）
