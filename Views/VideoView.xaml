@@ -6,13 +6,13 @@
 
         <controls:SettingCard Title="HDR 与色调映射">
             <StackPanel>
-                <controls:OptionRow Title="HDR 模式" Description="直通显示器：系统 HDR 常开时原样输出；SDR 桌面下只在播放 HDR 片源时自动开启系统 HDR，播完关回。SDR 片源不会触发切换。无 HDR 显示器时自动显示「HDR转SDR」并置灰，配置不动，播放时由脚本降级">
+                <controls:OptionRow Title="HDR 模式" Description="直通显示器：系统 HDR 常开时原样输出，SDR 片源不触发切换；HDR 转 SDR：SDR 桌面下播 HDR 片源自动开系统 HDR 并降亮度；SDR→HDR（mpv 原生逆映射）：播 SDR 片时也开系统 HDR，由 mpv 自己把 SDR 提成 HDR，与 RTX Video HDR 互斥，勾选 RTX HDR 会自动切回直通。无 HDR 显示器时自动显示「HDR转SDR」并置灰，配置不动，播放时由脚本降级">
                     <ComboBox Style="{StaticResource DarkComboBox}"
                               ItemsSource="{Binding HdrModeOptions}"
                               SelectedIndex="{Binding HdrModeDisplayIndex, Mode=TwoWay}"
                               IsEnabled="{Binding HdrModeInteractive}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="色调增强档位" Description="三档色调增强预设（0.6/0.8/1.0），在峰值 2000nits / DisplayHDR 1400 显示器上人眼实测标定，支持杜比视界Profile5、7、8 (其他Profile未测试)；HDR 转 SDR 时本项自动置灰并关闭（两者互斥）；当前组合不在预设里时显示「自定义」，原设置不会被覆盖">
+                <controls:OptionRow Title="色调增强档位" Description="三档色调增强预设（0.6/0.8/1.0），在峰值 2000nits / DisplayHDR 1400 显示器上人眼实测标定，支持杜比视界Profile5、7、8 (其他Profile未测试)；HDR 转 SDR 或 SDR→HDR 原生逆映射时本项自动置灰并关闭（共用 inverse-tone-mapping）；当前组合不在预设里时显示「自定义」，原设置不会被覆盖">
                     <ComboBox Style="{StaticResource DarkComboBox}"
                               ItemsSource="{Binding ToneOptions}"
                               SelectedIndex="{Binding ToneIndex, Mode=TwoWay}"
@@ -64,7 +64,7 @@
                               SelectedIndex="{Binding RtxVsrLimitIndex, Mode=TwoWay}"
                               IsEnabled="{Binding RtxVsrLimitInteractive}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="RTX Video HDR（SDR→HDR）" Description="默认打开。NVIDIA 驱动只对 SDR 片源生效，HDR 片源一律跳过，可放心开；画质参数（峰值亮度/中灰/对比度）在 NVIDIA App 里调。必须先在 Windows 打开 HDR，且 NVIDIA App 视频页的 RTX Video HDR 总开关为开，否则自动跳过。改动需重启播放器">
+                <controls:OptionRow Title="RTX Video HDR（SDR→HDR）" Description="默认打开。NVIDIA 驱动只对 SDR 片源生效，HDR 片源一律跳过；与 HDR 模式里的「SDR→HDR（mpv 原生逆映射）」互斥——选原生逆映射会关掉本项，勾回本项会把 HDR 模式切回「直通显示器」。画质参数（峰值亮度/中灰/对比度）在 NVIDIA App 里调。必须先在 Windows 打开 HDR，且 NVIDIA App 视频页的 RTX Video HDR 总开关为开，否则自动跳过。改动需重启播放器">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding RtxHdr, Mode=TwoWay}"
                               IsEnabled="{Binding RtxHdrInteractive}" />
                 </controls:OptionRow>
@@ -79,9 +79,6 @@
                 <controls:OptionRow Title="NVIDIA App / Windows 检测值" Description="{Binding NvidiaAppStateText}"
                                     IsNote="True" />
                 <controls:OptionRow Title="运行前提" Description="硬件解码不限（实测 d3d11va / auto-copy / 软解均可）；静态前提（NVIDIA App 总开关 + 硬件支持）不满足时开关置灰并写入 no。Windows HDR 是动态状态（Win+Alt+B）：关时只置灰不写 no，开了即刻生效。VSR 阈值与 MPC Video Renderer 一致"
-                                    IsNote="True" />
-                <controls:OptionRow Title="崩溃问题 · 已规避（1.0.7）"
-                                    Description="截图与 RTX 偶发崩溃同源：都是 swscale 的 zimg 后端在构建缩放图时触发空指针（同一崩溃偏移 0x248ce63）。1.0.7 起用定版键 sws-allow-zimg=no 关掉 zimg，两类崩溃同时消失，不再限制 DVD/VCD 的 RTX 生效。RTX HDR 现在几乎看不到开启延迟"
                                     IsNote="True" />
             </StackPanel>
         </controls:SettingCard>

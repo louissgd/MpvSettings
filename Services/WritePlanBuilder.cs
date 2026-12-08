@@ -55,11 +55,12 @@ public static class WritePlanBuilder
     private static readonly string[] ToneKeys =
         { "inverse-tone-mapping", "contrast", "brightness", "saturation" };
 
-    // HDR 模式联动（照抄 MpvAction 1271–1286）
+    // HDR 模式联动（1.1.5 扩为三态：mode / sdr_passthrough / manage_system_hdr / osd_notify）
     private static readonly string[][] HdrModes =
     {
-        new[] { "passthrough", "no",  "yes", "no" },  // mode / sdr_passthrough / manage_system_hdr / osd_notify
-        new[] { "tonemap",     "no",  "yes", "no" },
+        new[] { "passthrough", "no",  "yes", "no" },  // 原样 SDR：HDR 片源直通，SDR 片源不触发系统 HDR
+        new[] { "tonemap",     "no",  "yes", "no" },  // HDR 转 SDR
+        new[] { "passthrough", "yes", "yes", "no" },  // 1.1.5：SDR→HDR mpv 原生逆映射（需系统 HDR）
     };
     private static readonly string[] HdrKeys =
         { "mode", "sdr_passthrough", "manage_system_hdr", "osd_notify" };
@@ -150,6 +151,11 @@ public static class WritePlanBuilder
         // 开 = auto（逐行片源不挂反交错，省一层）；关 = no。原来写 yes 会让 60fps 逐行也白做一层。
         Put(MpvLabel, mpvPath, m, "deinterlace", d.Deinterlace ? "auto" : "no", "Deinterlace");
         Put(MpvLabel, mpvPath, m, "loop-file", d.LoopFile ? "inf" : "no", "LoopFile");
+        // 1.1.5：播放完成后关闭播放器。idle=once（默认）= 播完退出进程，idle=yes = 播完留窗。
+        // 与 setting.ahk 的 Button10（MpvSyncGlobal）写的是同一个键、同一套值，两条入口互通。
+        // 用 Put 而不是 PutOrFill：模板里恒有这一行，用户手上的老配置也都有；
+        // 万一真缺，Put 会按 Append 追加到文件尾，不会静默丢开关。
+        Put(MpvLabel, mpvPath, m, "idle", d.CloseAfterPlay ? "once" : "yes", "CloseAfterPlay");
         // 1.1.4：同目录自动播放列表已交给 scripts/MyMPC_autolist.lua（按文件名判相关性）。
         // 这里的 autocreate-playlist 必须恒为 no：留着 same / filter 时 mpv 会先建一份
         // 整目录列表，脚本看到 playlist-count > 1 就不介入，等于回到「同目录全收」。
@@ -272,8 +278,19 @@ public static class WritePlanBuilder
         }
 
         // ==================== 页 B · 画面（两个文件，四键成组） ====================
-        int hdr = d.HdrModeIndex;
-        if (baseline.Changed(d, "HdrModeIndex", "HdrModeCustom") && !Guarded(d, baseline, plan, "HdrModeCustom", "HDR 模式四键"))
+        // SDR 屏硬约束：只能走 HDR转SDR。底层草稿值可能是 passthrough / 逆映射 / 自定义，
+        // 但盘上必须写成 tonemap，且不受自定义态保护（否则 SDR 屏会残留无效方案）。
+        bool sdrOnly = !d.HdrSupported;
+        int hdr = d.EffectiveHdrModeIndex;
+        if (sdrOnly)
+        {
+            if (hdr < 0 || hdr >= HdrModes.Length)
+                plan.Blockers.Add("SDR 屏 HDR 模式越界，已阻止写入");
+            else
+                Group(HdrLabel, hdrPath, h, "HDR 模式（SDR 屏强制转 SDR）", HdrKeys, HdrModes[hdr],
+                      "HdrModeIndex", "HdrModeCustom", force: true);
+        }
+        else if (baseline.Changed(d, "HdrModeIndex", "HdrModeCustom") && !Guarded(d, baseline, plan, "HdrModeCustom", "HDR 模式四键"))
         {
             if (hdr < 0 || hdr >= HdrModes.Length)
                 plan.Blockers.Add("HDR 模式下拉索引越界，已阻止写入");
@@ -297,26 +314,39 @@ public static class WritePlanBuilder
         }
 
         int tone = d.ToneIndex;
+        // 1.1.5：SDR 原生逆映射与色调档位共用 inverse-tone-mapping。
+        // 界面档位已置灰显示「关闭」，但这一组必须写成 Tone[1]（inverse=yes / 0 / 0 / 0），
+        // 否则 inverse=no 时 mpv 根本不会把 SDR 提成 HDR。
+        bool nativeInverse = d.HdrSupported && d.HdrModeIndex == 2 && !d.HdrModeCustom;
         // HDR转SDR 开启时色调修复必须真的关闭（2026-11-17 用户拍板）：
         // 界面档位置灰显示关闭，反推时已被归零，diff 看不到盘上残留档位，
-        // 所以盘上四键只要有一项不是关闭值，就无条件写成关闭（Tone[0] = no/0/0/0）。
+        // 所以盘上四键只要有一项不是目标值，就无条件写入目标值。
         // 盘上本来就干净时不动，避免「打开看一眼点确定」也制造计划条目。
         bool toneLocked = d.ToneLockedBySdr;
+        // 目标态一律按「盘上必须长什么样」算，不只看下拉 diff。1.1.5 实测踩到：
+        // 原生逆映射写 inverse=yes 后切回 RTX 模式，ToneIndex 仍是 0（没 diff），
+        // 盘上 inverse=yes 就不会被清掉，RTX 与 inverse 同时开着。
+        string[] toneTarget = null;
+        if (toneLocked) toneTarget = nativeInverse ? Tone[1] : Tone[0];
+        else if (!d.ToneCustom && tone >= 0 && tone < Tone.Length) toneTarget = Tone[tone];
         bool toneDirty = false;
-        if (toneLocked)
+        if (toneTarget != null)
             for (int i = 0; i < ToneKeys.Length; i++)
-                if (!string.Equals(m.Get(ToneKeys[i], Tone[0][i]), Tone[0][i], StringComparison.Ordinal))
+                if (!string.Equals(m.Get(ToneKeys[i], toneTarget[i]), toneTarget[i], StringComparison.Ordinal))
                 { toneDirty = true; break; }
+        bool toneShouldWrite = toneTarget != null
+            ? toneDirty
+            : (!toneLocked && baseline.Changed(d, "ToneIndex", "ToneCustom")
+               && !Guarded(d, baseline, plan, "ToneCustom", "色调档位四键"));
 
-        if ((toneLocked && toneDirty) ||
-            (!toneLocked && baseline.Changed(d, "ToneIndex", "ToneCustom") && !Guarded(d, baseline, plan, "ToneCustom", "色调档位四键")))
+        if (toneShouldWrite)
         {
-            if (!toneLocked && (tone < 0 || tone >= Tone.Length))
+            if (toneTarget == null)
                 plan.Blockers.Add("色调档位下拉索引越界，已阻止写入");
             else
-                Group(MpvLabel, mpvPath, m, toneLocked ? "色调档位（转SDR已关闭）" : "色调档位",
-                      ToneKeys, toneLocked ? Tone[0] : Tone[tone],
-                      "ToneIndex", "ToneCustom", force: toneLocked && toneDirty);
+                Group(MpvLabel, mpvPath, m,
+                      nativeInverse ? "SDR→HDR（mpv 原生逆映射）" : toneLocked ? "色调档位（已关闭）" : "色调档位",
+                      ToneKeys, toneTarget, "ToneIndex", "ToneCustom", force: true);
         }
 
         // ==================== 真直通：tone-mapping 与「直通 / 色调档位」互斥 ====================
@@ -330,7 +360,9 @@ public static class WritePlanBuilder
         // 无 HDR 显示器时 lua 启动会降级成 tonemap，必须 spline（与 setting.ahk
         // MpvSyncToneMapping 的 !HdrSupported 分支一致）；否则界面显示「HDR转SDR」
         // 却写 clip（PQ 原样送 SDR 屏），自相矛盾。
-        string tm = d.HdrSupported &&
+        // 1.1.5：原生逆映射必须用有 map_inverse 的曲线；libplacebo 的 clip.map_inverse
+        // 是 noop，tone-mapping=clip 下 inverse-tone-mapping=yes 等于没开。
+        string tm = nativeInverse ? "spline" : d.HdrSupported &&
                     d.HdrModeIndex == 0 && d.ToneIndex == 0 &&
                     !d.HdrModeCustom && !d.ToneCustom ? "clip" : "spline";
         Put(MpvLabel, mpvPath, m, "tone-mapping", tm, "ToneMapping", force: true);
@@ -580,7 +612,9 @@ public static class WritePlanBuilder
             => string.Equals(s.MyMpcOpts.Get(key, "yes"), "yes", StringComparison.OrdinalIgnoreCase);
         bool rtxStale =
             (!d.RtxVsrEnabledForWrite && DiskOptYes("rtx_vsr"))
-            || (!d.RtxHdrEnabledForWrite && DiskOptYes("rtx_hdr"));
+            || (!d.RtxHdrEnabledForWrite && DiskOptYes("rtx_hdr"))
+            // 1.1.5：原生逆映射选中时，即便草稿侧漏了互斥，盘上的 rtx_hdr=yes 也要纠正。
+            || (nativeInverse && DiskOptYes("rtx_hdr"));
         uiChanged |= rtxStale;
         bool wiringMissing = !s.MyMpcOpts.Exists || !s.Fit90.Exists || !s.LuaExists
                              || !s.Thumbnails.Exists || !s.Locator.ThumbnailsLuaFileExists
@@ -787,6 +821,8 @@ public static class WritePlanBuilder
             ? d.RtxVsrLimitIndex : 2;
         int peakIdx = d.RtxHdrPeakIndex >= 0 && d.RtxHdrPeakIndex < SettingsDraft.RtxHdrPeaks.Length
             ? d.RtxHdrPeakIndex : 3;
+        // 1.1.5：原生逆映射与 RTX HDR 互斥，写盘时再兜一次底（防止 patch/导入绕过 GUI）。
+        bool nativeInverse = d.HdrSupported && d.HdrModeIndex == 2 && !d.HdrModeCustom;
         var lines = new[]
         {
             "# 由 MPV 设置 EXE 管理，勿手工改动（改设置请用设置程序）",
@@ -799,7 +835,7 @@ public static class WritePlanBuilder
             // 草稿层已把开关归零，这里再兜一次底，防止 --default / 导入 / patch 绕过 GUI 时漏写。
             // Windows HDR 不参与：它是动态的，保留 yes，Lua 按 video-target-params 自己判。
             "rtx_vsr=" + YesNo(d.RtxVsrEnabledForWrite),
-            "rtx_hdr=" + YesNo(d.RtxHdrEnabledForWrite),
+            "rtx_hdr=" + YesNo(!nativeInverse && d.RtxHdrEnabledForWrite),
             "rtx_vsr_limit=" + SettingsDraft.RtxVsrLimitValues[vlim],
             "rtx_hdr_peak=" + SettingsDraft.RtxHdrPeaks[peakIdx].ToString(CultureInfo.InvariantCulture),
             "pipe_name=" + PipeName,
