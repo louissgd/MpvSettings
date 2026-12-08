@@ -51,9 +51,8 @@ mpv 本身是纯播放器——配置项全写在 `mpv.conf` / `input.conf` 等�
 
 | 渠道 | 链接 | 提取码 |
 |---|---|---|
-| **123云盘(推荐)** | https://www.123pan.com/s/iF8iVv-Xbeh3.html | `mnCb` |
+| **移动云盘(推荐)** | [打开链接](https://yun.139.com/shareweb/#/w/i/2yA8CH8rxAax5) | 无 |
 | 电信天翼云盘 | https://cloud.189.cn/t/AbieUzNzyqUf | `s4lr` |
-| 移动云盘 | [打开链接](https://yun.139.com/shareweb/#/w/i/2yA8CH8rxAax5) | 无 |
 
 **第二步:更新 MpvSettings.exe(可选)。** 从 [GitHub Releases](https://github.com/louissgd/MpvSettings/releases/latest) 下载单文件,覆盖到 `<安装根>\MediaPlayer\mpv\MpvSettings.exe`。整包里已带一份,覆盖只为升到最新版。
 

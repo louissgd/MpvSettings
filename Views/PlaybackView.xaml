@@ -18,7 +18,7 @@
                 <controls:OptionRow Title="单曲循环" Description="与快速设置里的「单曲循环」是同一个开关">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding LoopFile, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="同目录播放列表" Description="默认开启。双击单个媒体文件时，自动把同目录里同一部作品的文件加入播放列表：按文件名判相关性，剥掉 (PAL)、1080p、DDP5.1 这类发布标记与年份，再从 S01E02 / 第3集 处切断，剧名核心相同才收，效果接近 PotPlayer；同目录的其它作品、子文件夹、图片、压缩包不会混入。单曲循环开着时只在当前文件循环、列表不推进；关掉后播完自动接下一集，末集播完再按「播放完自动退出」处理">
+                <controls:OptionRow Title="同目录播放列表" Description="默认开启。双击单个媒体文件时，自动把同目录里同一部作品的文件加入播放列表：按文件名判相关性，剥掉 (PAL)、1080p、DDP5.1 这类发布标记与年份，再从 S01E02 / 第3集 处切断，剧名核心相同才收，效果接近 PotPlayer；同目录的其它作品、子文件夹、图片、压缩包不会混入。单曲循环开着时只在当前文件循环、列表不推进；关掉后播完自动接下一集，末集播完再按「播放完成后关闭播放器」处理">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AutoPlaylist, Mode=TwoWay}" />
                 </controls:OptionRow>
                 <controls:OptionRow Title="保留播放进度" Description="下次打开同一个文件时从上次的位置继续播放">
@@ -124,6 +124,9 @@
 
         <controls:SettingCard Title="播放行为">
             <StackPanel>
+                <controls:OptionRow Title="播放完成后关闭播放器" Description="打开（默认）：播完退出播放器进程（mpv.conf 的 idle=once），与 MPC-HC 的「播完关闭」一致，不再停在片尾黑框。关闭：播完停在片尾窗口（idle=yes）。单曲循环开着时永远走不到片尾，此开关等于不生效；有播放列表时只在末集播完生效。与 setting.exe 里的同名总开关改的是同一个键，两边互通。改动需重启播放器生效">
+                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding CloseAfterPlay, Mode=TwoWay}" />
+                </controls:OptionRow>
                 <controls:OptionRow Title="允许同时运行多个播放器" Description="关闭时，双击媒体文件送入当前窗口并把它切到前台（最小化时自动恢复）；直接运行 mplayerl.exe 仍可开新窗口">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AllowMultiInstance, Mode=TwoWay}" />
                 </controls:OptionRow>

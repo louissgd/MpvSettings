@@ -52,7 +52,7 @@ ne.visible = user_opts.mediainfo and (osc_param.playresx >= 1000)
 
 悬浮三档统一：`HEVC 2880×2160 25fps · AAC 2→2 · 硬解 d3d11va`（短版全量，不再带编码全称）。
 
-截图：`OSC_信息行_4比3_省略号.png`、`OSC_信息行_16比10_省略号.png`。
+截图：4:3 与 16:10 两种窗口比例各一张（图未入库）。
 验证脚本：`MpvSettings/_verify/shot_osc.py`（DPI 感知 `SetProcessDpiAwareness(2)` + 按 playres 720
 换算鼠标坐标 + IPC 抓 `window` 截图）。不感知 DPI 时 960 会被系统缩放算成别的值，抓出来的
 鼠标落点全偏。

@@ -46,7 +46,10 @@ public sealed class SettingsDraft : ObservableObject
     // 杜比视界不能走零拷贝（P5 黑屏），由 portable_config/dolby-vision.conf 的 auto-profile 单独回退。
     internal static readonly string[] HwdecLabels =
         { "auto-copy（杜比视界兼容）", "auto-safe（零拷贝）", "auto", "d3d11va（推荐·零拷贝）", "nvdec", "no（纯软解）" };
-    internal static readonly string[] HdrModeLabels = { "直通显示器（默认）", "HDR 转 SDR" };
+    // 1.1.5：第三个方案是「SDR→HDR（mpv 原生逆映射）」。它不是 RTX HDR，
+    // 靠 mpv 自己把 SDR 提成 HDR；与 RTX Video HDR 互斥（同一个 SDR→HDR 位不能叠两次）。
+    internal static readonly string[] HdrModeLabels =
+        { "直通显示器（默认）", "HDR 转 SDR", "SDR→HDR（mpv 原生逆映射）" };
     // 2026-11-19 定稿：去掉 0.5 档，0.6=纯 inverse(con0)。峰值 2000nits / DisplayHDR 1400 实测、HDR10/DV 通用。
     internal static readonly string[] ToneLabels = { "关闭（默认）", "0.6", "0.8", "1.0" };
     // HDR→SDR 提亮强度：写 hdr-autoswitch.conf 的 tonemap_strength（0 / 0.6 / 0.8 / 1.0）。
@@ -129,6 +132,15 @@ public sealed class SettingsDraft : ObservableObject
     // 所以「封面原始大小」默认开启；关闭时窗口不再按封面尺寸自适应（走 mpv 全局默认）。
     private bool _coverOriginal = true; private double _coverMax = 1200;
     private bool _noArtUi = true; private double _fitRatio = 90; private bool _allowMultiInstance;
+    // 1.1.5：播放完成后关闭播放器（mpv.conf: idle）。
+    // 这个开关以前只有 setting.ahk 的 Button10 有，MpvSettings 里缺，等于「用 GUI 配过的用户
+    // 没法关掉播完退出」。底层同一个键，两边写的是同一套值：
+    //   打开（默认）= idle=once —— 播完退出进程，启动无文件时才留空窗待命；
+    //   关闭        = idle=yes  —— 播完停在片尾窗口（pseudo-gui 内置值，也是旧版 640×180 黑框的来源）。
+    // 缺键按「关播放器」处理（once 是本包模板的出厂值）。idle=no 也算「关播放器」：
+    // 它连待命窗口都不留，语义上更接近「退出」。只有显式 yes 才是「播完留窗」。
+    // 与单曲循环互斥：loop-file=inf 时永远走不到片尾，此开关不生效；有播放列表时只在末集生效。
+    private bool _closeAfterPlay = true;
 
     // ---------------- 页 A · 字幕默认样式（弹窗「字幕样式」，只作用于 SRT 等纯文本） ----------------
     // 底层是 mpv 的 --sub-*：对 converted 字幕（SRT→ASS）生效；
@@ -180,6 +192,10 @@ public sealed class SettingsDraft : ObservableObject
     // VSR 默认开、上限 1080p（MPCVR 同款）；RTX HDR 默认开——驱动只吃 SDR 源、HDR 源一律跳过，
     // 再叠桌面 HDR 判据兜底，不会把 SDR 内容按 PQ 输出（mpv#17800 那种洗白已规避）。
     private bool _rtxVsr = true, _rtxHdr = true;
+    // 1.1.5 互斥状态（只活在当前会话，不写盘）：选原生逆映射时记住「RTX HDR 本来是开的」，
+    // 切回直通后按用户偏好恢复。用户主动勾回 RTX HDR 会清掉这段记忆，不再重复恢复。
+    private bool _rtxHdrSuppressedByInverse;
+    private bool _rtxHdrBeforeInverse;
     private int _rtxVsrLimitIndex = 2;   // 1080p
     private int _rtxHdrPeakIndex = 3;    // 1000 nit
 
@@ -267,6 +283,11 @@ public sealed class SettingsDraft : ObservableObject
     public bool NoArtUi { get => _noArtUi; set => Set(ref _noArtUi, value); }
     public double FitRatio { get => _fitRatio; set => Set(ref _fitRatio, value); }
     public bool AllowMultiInstance { get => _allowMultiInstance; set => Set(ref _allowMultiInstance, value); }
+    /// <summary>
+    /// 播放完成后关闭播放器。mpv.conf: idle。true（默认）= once，播完退出进程；
+    /// false = yes，播完停在片尾窗口。与 setting.ahk 的 Button10 写的是同一个键。
+    /// </summary>
+    public bool CloseAfterPlay { get => _closeAfterPlay; set => Set(ref _closeAfterPlay, value); }
 
     // 字幕默认样式（弹窗页；写 mpv.conf 的 --sub-*）
     public string SubFont { get => _subFont; set => Set(ref _subFont, value); }
@@ -288,12 +309,44 @@ public sealed class SettingsDraft : ObservableObject
         get => _hdrModeIndex;
         set
         {
+            // SDR 屏只允许 HDR转SDR：界面本来就是置灰的显示态，程序内部也不准改底层模式。
+            // 写盘侧另按 EffectiveHdrModeIndex 强制 tonemap，两层都锁。
+            if (!_hdrSupported) return;
+            int old = _hdrModeIndex;
             if (!Set(ref _hdrModeIndex, value)) return;
+            // XAML 的 SelectedIndex 绑的是 HdrModeDisplayIndex，不是 HdrModeIndex。
+            // 过去程序内部把模式拨回直通时只通知 HdrModeIndex，下拉还停在「逆映射」。
+            OnPropertyChanged(nameof(HdrModeDisplayIndex));
             OnPropertyChanged(nameof(ToneLockedBySdr));
             OnPropertyChanged(nameof(ToneInteractive));
             OnPropertyChanged(nameof(HdrSdrInteractive));
-            // 切到 HDR转SDR 时，界面上的色调增强档位强制归「关闭」
-            if (_hdrModeIndex == 1) ToneIndex = 0;
+            // 切到 HDR转SDR 或 SDR原生逆映射时，色调增强档位强制归「关闭」：
+            // 两组共用 inverse-tone-mapping，不能同时被两套逻辑写。
+            if (_hdrModeIndex == 1 || _hdrModeIndex == 2) ToneIndex = 0;
+            // 1.1.5：原生逆映射与 RTX Video HDR 互斥。选原生就摘掉 RTX，
+            // 反过来 RtxHdr setter 会把模式切回「直通显示器」。
+            if (_hdrModeIndex == 2 && _rtxHdr)
+            {
+                // 记住这是互斥压掉的，不是用户主动关的；切回直通要还回去。
+                _rtxHdrBeforeInverse = true;
+                _rtxHdrSuppressedByInverse = true;
+                _rtxHdr = false;
+                OnPropertyChanged(nameof(RtxHdr));
+                OnPropertyChanged(nameof(RtxHdrPeakInteractive));
+            }
+            else if (old == 2 && _hdrModeIndex != 2 && _rtxHdrSuppressedByInverse)
+            {
+                // 用户偏好 RTX HDR 开；前提满足就自动恢复，否则保持关（写盘侧也会强制 no）。
+                bool restore = _rtxHdrBeforeInverse && RtxHdrEligible;
+                _rtxHdrSuppressedByInverse = false;
+                _rtxHdrBeforeInverse = false;
+                if (restore && !_rtxHdr)
+                {
+                    _rtxHdr = true;
+                    OnPropertyChanged(nameof(RtxHdr));
+                    OnPropertyChanged(nameof(RtxHdrPeakInteractive));
+                }
+            }
         }
     }
     public bool HdrModeCustom { get => _hdrModeCustom; set => Set(ref _hdrModeCustom, value); }
@@ -316,6 +369,8 @@ public sealed class SettingsDraft : ObservableObject
             OnPropertyChanged(nameof(ToneInteractive));
             OnPropertyChanged(nameof(HdrSdrInteractive));
             OnPropertyChanged(nameof(OnlyFullscreenInteractive));
+            // SDR 屏会连带关掉 RTX HDR 的交互与写盘资格，通知绑定刷新。
+            NotifyRtxState();
         }
     }
 
@@ -331,13 +386,18 @@ public sealed class SettingsDraft : ObservableObject
         set { if (_hdrSupported) HdrModeIndex = value; }
     }
 
+    /// <summary>写盘用的实际模式：SDR 屏强制 HDR转SDR，哪怕盘上残留 passthrough / 逆映射 / 自定义。</summary>
+    public int EffectiveHdrModeIndex => _hdrSupported ? _hdrModeIndex : 1;
+
     /// <summary>HDR 模式下拉是否可交互：无 HDR 显示器或自定义态时置灰。</summary>
     public bool HdrModeInteractive => _hdrSupported && !_hdrModeCustom;
 
-    /// <summary>true = 应显示/写「转 SDR」：无 HDR 显示器、或 HDR 模式为转 SDR。
-    /// 此时色调修复档位置灰、显示关闭、配置强制清零（AHK 的 tonemap 分支同行）。</summary>
+    /// <summary>true = 色调增强档位不可编辑：无 HDR 显示器、HDR 转 SDR、或 SDR 原生逆映射。
+    /// 后两者与色调档位共用 inverse-tone-mapping，界面置灰显示关闭，写盘由对应方案独占。
+    /// 属性名沿用 ToneLockedBySdr（写盘侧引用较多），语义已扩展到 1.1.5 的逆映射方案。</summary>
     public bool ToneLockedBySdr => !_hdrSupported
         || _hdrModeIndex == 1
+        || _hdrModeIndex == 2
         || (_hdrModeCustom && string.Equals(_hdrRawMode, "tonemap", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>色调档位下拉是否可交互：无 HDR 显示器、自定义态、HDR转SDR 时置灰。</summary>
@@ -394,7 +454,20 @@ public sealed class SettingsDraft : ObservableObject
     public bool RtxHdr
     {
         get => _rtxHdr;
-        set { if (Set(ref _rtxHdr, value)) OnPropertyChanged(nameof(RtxHdrPeakInteractive)); }
+        set
+        {
+            if (!Set(ref _rtxHdr, value)) return;
+            // 用户主动勾/取消 RTX HDR：这是最新意愿，清掉「被逆映射压掉」的记忆。
+            if (value)
+            {
+                _rtxHdrSuppressedByInverse = false;
+                _rtxHdrBeforeInverse = false;
+            }
+            OnPropertyChanged(nameof(RtxHdrPeakInteractive));
+            // 1.1.5：反过来也互斥——勾 RTX HDR 就把 HDR 模式拨回「直通显示器」。
+            // HdrModeIndex 的 setter 在 0 时不会再碰 RtxHdr，不会递归。
+            if (_rtxHdr && _hdrModeIndex == 2) HdrModeIndex = 0;
+        }
     }
     public int RtxVsrLimitIndex { get => _rtxVsrLimitIndex; set => Set(ref _rtxVsrLimitIndex, value); }
     public string[] RtxVsrLimitOptions => RtxVsrLimitLabels;
@@ -452,7 +525,7 @@ public sealed class SettingsDraft : ObservableObject
     /// <summary>VSR 开关是否可交互：硬件 / NVIDIA App 前提不满足就置灰。</summary>
     public bool RtxVsrInteractive => RtxVsrEligible;
     /// <summary>RTX HDR 开关是否可交互：NVIDIA App 前提 + Windows HDR 两者都要满足。</summary>
-    public bool RtxHdrInteractive => RtxHdrEligible && _windowsHdrEnabled;
+    public bool RtxHdrInteractive => RtxHdrEligible && _windowsHdrEnabled && _hdrSupported;
 
     /// <summary>VSR 上限下拉是否可交互：开关开着且前提满足。</summary>
     public bool RtxVsrLimitInteractive => RtxVsr && RtxVsrEligible;
@@ -462,7 +535,7 @@ public sealed class SettingsDraft : ObservableObject
     /// <summary>写盘时的 VSR 有效值：草稿开着且前提满足才算开（WritePlanBuilder 与 BuildMyMpcConf 共用）。</summary>
     public bool RtxVsrEnabledForWrite => RtxVsr && RtxVsrEligible;
     /// <summary>写盘时的 RTX HDR 有效值：草稿开着且前提满足才算开。Windows HDR 不参与。</summary>
-    public bool RtxHdrEnabledForWrite => RtxHdr && RtxHdrEligible;
+    public bool RtxHdrEnabledForWrite => RtxHdr && RtxHdrEligible && _hdrSupported;
 
     /// <summary>VSR 项的实时状态说明（置灰原因写在这里，不用弹窗）。</summary>
     public string RtxVsrStatusText
@@ -680,6 +753,11 @@ public sealed class SettingsDraft : ObservableObject
             v => HwdecOptions = v, v => HwdecCustom = v, v => HwdecIndex = v);
         Deinterlace = ParseBool(m.Get("deinterlace", "yes"), true);
         LoopFile = m.Get("loop-file", "inf") == "inf";
+        // 1.1.5：播放完成后关闭播放器。只有显式 idle=yes 才算「播完留窗」，其余（once / no / 缺键）
+        // 一律按本包出厂默认「播完退出」显示。口径比 setting.ahk 的 `MpvGet("idle","")="once"`
+        // 宽一档：那边 idle=no 会显示成「关」，本包把 idle=no 也归到「关闭」——它连待命窗口都不留，
+        // 显示成「播完留窗」才是骗人。
+        CloseAfterPlay = !string.Equals(m.Get("idle", "once"), "yes", StringComparison.OrdinalIgnoreCase);
         // 1.1.4：自动建表改由 scripts/MyMPC_autolist.lua 接管（按文件名判相关性），
         // 开关落在 script-opts/MyMPC_autolist.conf 的 enabled。
         // 老配置没有这个文件时回退看 autocreate-playlist：只有显式 no 才算关，
@@ -744,6 +822,9 @@ public sealed class SettingsDraft : ObservableObject
             HdrModeLabels, false, 0, nameof(HdrModeOptions), nameof(HdrModeCustom), nameof(HdrModeIndex));
         else if (hdrShared && mode == "tonemap" && sdr == "no") SetCombo(ref _hdrModeOptions, ref _hdrModeCustom, ref _hdrModeIndex,
             HdrModeLabels, false, 1, nameof(HdrModeOptions), nameof(HdrModeCustom), nameof(HdrModeIndex));
+        // 1.1.5：passthrough + sdr_passthrough=yes = SDR 原生逆映射（与 RTX HDR 互斥）。
+        else if (hdrShared && mode == "passthrough" && sdr == "yes") SetCombo(ref _hdrModeOptions, ref _hdrModeCustom, ref _hdrModeIndex,
+            HdrModeLabels, false, 2, nameof(HdrModeOptions), nameof(HdrModeCustom), nameof(HdrModeIndex));
         else SetCombo(ref _hdrModeOptions, ref _hdrModeCustom, ref _hdrModeIndex,
             HdrModeLabels, true, HdrModeLabels.Length, nameof(HdrModeOptions), nameof(HdrModeCustom), nameof(HdrModeIndex),
             $"mode={mode}, sdr_passthrough={sdr}");
@@ -785,8 +866,9 @@ public sealed class SettingsDraft : ObservableObject
 
         // HDR转SDR 时色调修复必须关闭：盘上若有残留档位，界面显示成「关闭」，
         // 写盘时由 WritePlanBuilder 强制把四键清零（用户 2026-11-17 拍板：配置真关闭）。
-        if (string.Equals(mode, "tonemap", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(mode, "tonemap", StringComparison.OrdinalIgnoreCase) || _hdrModeIndex == 2)
         {
+            // 1.1.5：原生逆映射也独占 inverse，UI 上色调档位固定显示「关闭」。
             SetCombo(ref _toneOptions, ref _toneCustom, ref _toneIndex,
                 ToneLabels, false, 0, nameof(ToneOptions), nameof(ToneCustom), nameof(ToneIndex));
         }
@@ -827,6 +909,23 @@ public sealed class SettingsDraft : ObservableObject
         // 自动禁用：NVIDIA App 总开关关 / 硬件不支持 → 草稿开关归零，界面显示「关 + 置灰」。
         // Windows HDR 关不属于这一类（动态状态），按用户拍板只提示、保留配置原值。
         ApplyRtxEligibility();
+        // 1.1.5：反推时 HdrModeIndex 可能先于 rtx_hdr 读到，setter 里的互斥会被后面的
+        // RtxHdr=ParseBool(...) 覆盖。这里再兜一次：原生逆映射方案下 RTX HDR 必须为关。
+        if (_hdrModeIndex == 2 && _rtxHdr)
+        {
+            _rtxHdrSuppressedByInverse = true;
+            _rtxHdrBeforeInverse = true;
+            _rtxHdr = false;
+            OnPropertyChanged(nameof(RtxHdr));
+            OnPropertyChanged(nameof(RtxHdrPeakInteractive));
+        }
+        // 旧版写出的「逆映射 + rtx_hdr=no」盘上分不清是互斥压掉还是用户主动关。
+        // 按「默认 RTX HDR 开、优先倾向 RTX HDR」推断为互斥压掉，切回直通即恢复。
+        else if (_hdrSupported && _hdrModeIndex == 2 && !_rtxHdr && RtxHdrEligible)
+        {
+            _rtxHdrSuppressedByInverse = true;
+            _rtxHdrBeforeInverse = true;
+        }
 
         // ---- 页 C ----
         // af=bassmax 是本包不变量，不再由磁盘反推成「开关状态」。
@@ -898,6 +997,7 @@ public sealed class SettingsDraft : ObservableObject
     {
         HwdecOptions = HwdecLabels; HwdecCustom = false; HwdecIndex = 3; // d3d11va 零拷贝
         Deinterlace = true; LoopFile = true; AutoPlaylist = true; SavePosition = false; SkipDiscMenu = false;
+        CloseAfterPlay = true;
         SubsMatchOsLanguage = true; SubsFallbackForced = false; SubAutoReload = true; OsdProgress = true; CustomOsc = true;
         OscInfo = true;
         SubFont = "Microsoft YaHei"; SubColor = "#FFFFFFFF";
@@ -918,6 +1018,8 @@ public sealed class SettingsDraft : ObservableObject
         KeepWindowAspect = false;
         SnapWindow = false;
         RtxVsr = true; RtxHdr = true; RtxVsrLimitIndex = 2; RtxHdrPeakIndex = 3;
+        _rtxHdrSuppressedByInverse = false;
+        _rtxHdrBeforeInverse = false;
         _hdrRawMode = "passthrough";
         OnPropertyChanged(nameof(ToneLockedBySdr));
         OnPropertyChanged(nameof(RtxHwdecHint));
@@ -951,7 +1053,9 @@ public sealed class SettingsDraft : ObservableObject
     private void ApplyRtxEligibility()
     {
         if (!RtxVsrEligible && _rtxVsr) { _rtxVsr = false; OnPropertyChanged(nameof(RtxVsr)); OnPropertyChanged(nameof(RtxVsrLimitInteractive)); }
-        if (!RtxHdrEligible && _rtxHdr) { _rtxHdr = false; OnPropertyChanged(nameof(RtxHdr)); OnPropertyChanged(nameof(RtxHdrPeakInteractive)); }
+        // SDR 屏也算静态前提：只允许 HDR转SDR，RTX HDR 连配置都不留 yes。
+        if ((!RtxHdrEligible || !_hdrSupported) && _rtxHdr)
+        { _rtxHdr = false; OnPropertyChanged(nameof(RtxHdr)); OnPropertyChanged(nameof(RtxHdrPeakInteractive)); }
     }
 
     /// <summary>把实际值映射到下拉；不在预设内时追加「自定义」项并选中，由控件绑定负责置灰。</summary>
