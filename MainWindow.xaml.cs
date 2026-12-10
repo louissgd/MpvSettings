@@ -253,8 +253,20 @@ public partial class MainWindow : Window
     private void ResetAll_Click(object sender, RoutedEventArgs e) => ResetAll();
     private void ResetPage_Click(object sender, RoutedEventArgs e) => ResetPage();
 
-    public void ResetAll() => _draft.ResetAll();
-    public void ResetPage() => _draft.ResetPage(_currentPage);
+    public void ResetAll()
+    {
+        _draft.ResetAll();
+        // 与 --default 同源：重置后按本机字体把字幕默认从微软雅黑 48 升级到华文楷体 52。
+        // 只在这里补调，不动 SettingsDraft 的字段初值，避免 GUI 打开就与盘上模板不一致。
+        DefaultProfile.ApplyDetectedSubtitleFont(_draft);
+    }
+
+    public void ResetPage()
+    {
+        _draft.ResetPage(_currentPage);
+        // 播放页包含字幕默认样式，重置该页时同样补调字体探测，保持与「全部重置」一致。
+        if (_currentPage == "播放") DefaultProfile.ApplyDetectedSubtitleFont(_draft);
+    }
 
     // ==================== 只读查看动作 ====================
 

@@ -51,6 +51,11 @@ public static class DefaultProfile
     /// <summary>
     /// 按本机字体把字幕默认从「静态兜底（微软雅黑 / 48）」升级为「华文楷体 / 52」。
     ///
+    /// <para>调用点必须齐全，否则 GUI「全部重置」与 <c>--default</c> 会写出两套不同的默认值：
+    /// 老版本只有 <see cref="DefaultDraft"/> 调它，GUI 重置走 <see cref="SettingsDraft.ResetAll"/> 就退回微软雅黑 48。
+    /// 现在统一由 <see cref="MpvSettings.MainWindow.ResetAll"/> / <see cref="MpvSettings.MainWindow.ResetPage"/>
+    /// 在重置后补调本方法，与安装时的 <c>--default</c> 完全同源。</para>
+    ///
     /// <para>为什么放这里而不是 SettingsDraft 的字段初值：mpv.conf 模板与导出/导入的
     /// 出厂值必须逐字节一致（微软雅黑 48），探测结果只属于「这台机器恢复默认」这一步。
     /// 放字段初值会让 GUI 一打开就写出台机值，破坏模板一致性；放这里则只有安装时
@@ -61,7 +66,7 @@ public static class DefaultProfile
     /// 测试片内封 ASS 用的就是 STKaiti，用户实测 52 是楷体的舒适字号；
     /// 探测不到（DLL 加载失败 / 精简系统）时保持静态默认，不报错、不阻断安装。</para>
     /// </summary>
-    private static void ApplyDetectedSubtitleFont(SettingsDraft d)
+    public static void ApplyDetectedSubtitleFont(SettingsDraft d)
     {
         try
         {
