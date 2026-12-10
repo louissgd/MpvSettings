@@ -30,6 +30,19 @@
                 <controls:OptionRow Title="底部进度条" Description="播放时在窗口底部显示一条细横线游标（透明轨道），随进度移动；窗口与全屏都显示。纯音频无封面时由信息窗自己显示进度">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding OsdProgress, Mode=TwoWay}" />
                 </controls:OptionRow>
+                <controls:OptionRow Title="全屏系统时间" Description="1.1.6 新增。全屏时在左上角或右上角显示很小的系统时间（HH:MM，不是视频播放时间）；窗口模式不显示。改动需重启播放器生效">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding FsClock, Mode=TwoWay}"
+                                  Margin="0,0,10,0" VerticalAlignment="Center" />
+                        <ComboBox Style="{StaticResource DarkComboBox}" Width="96" VerticalAlignment="Center"
+                                  ItemsSource="{Binding FsClockOptions}"
+                                  SelectedIndex="{Binding FsClockPosIndex, Mode=TwoWay}"
+                                  IsEnabled="{Binding FsClock}" />
+                    </StackPanel>
+                </controls:OptionRow>
+                <controls:OptionRow Title="切集时沿用当前窗口大小" Description="1.1.6 新增，默认开启。手动拖过的窗口尺寸在下一集/上一集时保留，不再按新视频的 100% 重开；首次打开文件仍按视频尺寸开窗。改动需重启播放器生效">
+                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding KeepWindowSize, Mode=TwoWay}" />
+                </controls:OptionRow>
                 <controls:OptionRow Title="使用改版 OSC" Description="默认开启。改版使用 ModernX 控制条：音轨/字幕显示 AUD / SUB，信息按钮打开右键菜单里的「媒体属性」。关闭则删除改版脚本，回到 mpv 原生控制条。改动需重启播放器生效">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding CustomOsc, Mode=TwoWay}" />
                 </controls:OptionRow>
@@ -46,6 +59,10 @@
                 </controls:OptionRow>
                 <controls:OptionRow Title="无默认轨时不抢 forced 轨" Description="片源没有默认字幕轨时，不自动切到强制字幕轨">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding SubsFallbackForced, Mode=TwoWay}" />
+                </controls:OptionRow>
+                <controls:OptionRow Title="中文文本字幕编码兜底" Description="默认开启。非 UTF-8 中文文本字幕按 GB18030（GBK/CP936）解码，避免自动检测误判成其它编码导致乱码；带 BOM 与合法 UTF-8 字幕不受影响。繁体 Big5 / 日文 Shift-JIS 字幕会被误伤成乱码，遇到时请关闭本开关交回 MPV 自动检测。只在 sub-codepage 为预设值时可改。改动需重启播放器生效">
+                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding SubCodepage, Mode=TwoWay}"
+                              IsEnabled="{Binding SubCodepageCustom, Converter={StaticResource NotBool}}" />
                 </controls:OptionRow>
                 <controls:OptionRow Title="字幕修改后及时重载" Description="用字幕编辑器改盘上的外挂字幕后，播放中自动重读，无需手动切轨或重载文件。改动需重启播放器生效">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding SubAutoReload, Mode=TwoWay}" />
@@ -108,7 +125,7 @@
         <controls:SettingCard Title="Alt+4 · 按屏幕缩放">
             <StackPanel>
                 <controls:OptionRow Title="屏幕比例" Description="按 Alt+4 时，窗口缩放到屏幕可用区域的这个比例（等比、不超出屏幕）。只在按键时生效，不改变双击打开视频时的默认尺寸">
-                    <controls:ValueSlider Value="{Binding FitRatio, Mode=TwoWay}" Minimum="50" Maximum="100"
+                    <controls:ValueSlider Value="{Binding FitRatio, Mode=TwoWay}" Minimum="20" Maximum="100"
                                           SmallChange="1" LargeChange="5" TickFrequency="1"
                                           Format="{}{0:0}%" />
                 </controls:OptionRow>

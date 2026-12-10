@@ -118,6 +118,24 @@ public sealed class SettingsDraft : ObservableObject
     // 移植自 mpv-lazy/uosc 的 progress 视觉：窗口与全屏都显示一条贴顶细线 + 移动游标。
     // 默认开（本包出厂值）；缺键时按开处理，写盘显式补键。纯音频无封面时跳过（信息窗自带进度条）。
     private bool _osdProgress = true;
+    // 1.1.6：全屏系统时间（不是视频时间）。写在 script-opts/MyMPC.conf 的 fs_clock：
+    //   off = 不显示 / left = 左上角 / right = 右上角；出厂默认 off。
+    // MyMPC_ui.lua 用独立 ass-events overlay 画 os.date("%H:%M")，只认 fullscreen 属性，
+    // 不读 time-pos，所以显示的是操作系统时间而不是播放进度。
+    private bool _fsClock;
+    private int _fsClockPosIndex;
+    internal static readonly string[] FsClockValues = { "off", "left", "right" };
+    internal static readonly string[] FsClockLabels = { "关闭", "左上角", "右上角" };
+    // 1.1.6：切集时沿用当前窗口大小。出厂默认开。
+    // 实现不是直接写 auto-window-resize=no —— 那样首次打开视频会停在 mpv 的默认 960×540，
+    // 而不是视频 100%。MyMPC_ui.lua 在第一个 file-loaded 之后才把该属性翻成 no，
+    // 首集照常按视频尺寸开窗，之后手动拖过的窗口尺寸在 playlist-next / prev 时保留。
+    private bool _keepWindowSize = true;
+    // 1.1.6：中文文本字幕编码兜底。mpv 的 uchardet 会把本机的 GBK SSA 误判成 BIG5，
+    // iconv 转换失败后按 UTF-8-BROKEN 显示就是乱码。写 sub-codepage=gb18030 后，
+    // mpv 仍先认 BOM 与合法 UTF-8，只对非 UTF-8 文本字幕用 GB18030 解码。
+    private bool _subCodepage = true;
+    private bool _subCodepageCustom;
     // 1.1.0：OSC 样式开关。true = 用本包改版 ModernX（scripts\osc.lua + osc=no，默认）；
     // false = 删除该用户脚本并写 osc=yes，回到 mpv 内置 OSC。
     // 反推以脚本文件是否存在为准：mpv 只要发现用户脚本同名 osc.lua，内置 OSC 就不会加载，
@@ -271,6 +289,17 @@ public sealed class SettingsDraft : ObservableObject
     public bool SubAutoReload { get => _subAutoReload; set => Set(ref _subAutoReload, value); }
     /// <summary>顶部细横线进度条。script-opts/MyMPC.conf: osd_progress，默认开。</summary>
     public bool OsdProgress { get => _osdProgress; set => Set(ref _osdProgress, value); }
+    /// <summary>全屏时左上角/右上角显示系统时间。script-opts/MyMPC.conf: fs_clock，1.1.6 出厂默认开+左上角。</summary>
+    public bool FsClock { get => _fsClock; set => Set(ref _fsClock, value); }
+    /// <summary>系统时间位置：0=左上角，1=右上角。</summary>
+    public int FsClockPosIndex { get => _fsClockPosIndex; set => Set(ref _fsClockPosIndex, value); }
+    public string[] FsClockOptions { get => FsClockLabels; }
+    /// <summary>切集沿用当前窗口大小。Lua 在首集加载后把 auto-window-resize 翻成 no。</summary>
+    public bool KeepWindowSize { get => _keepWindowSize; set => Set(ref _keepWindowSize, value); }
+    /// <summary>非 UTF-8 文本字幕优先按 GB18030 解码（mpv.conf: sub-codepage）。</summary>
+    public bool SubCodepage { get => _subCodepage; set => Set(ref _subCodepage, value); }
+    /// <summary>sub-codepage 是预设之外的值，禁止覆盖用户手工设置。</summary>
+    public bool SubCodepageCustom { get => _subCodepageCustom; set => Set(ref _subCodepageCustom, value); }
     /// <summary>改版 OSC（ModernX）。默认开；关闭时回到 mpv 内置 OSC。</summary>
     public bool CustomOsc { get => _customOsc; set => Set(ref _customOsc, value); }
     /// <summary>
@@ -770,6 +799,11 @@ public sealed class SettingsDraft : ObservableObject
         SkipDiscMenu = !ParseBool(m.Get("disc-menu", "yes"), true);
         SubsMatchOsLanguage = ParseBool(m.Get("subs-match-os-language", "yes"), true);
         SubsFallbackForced = ParseBool(m.Get("subs-fallback-forced", "no"), false);
+        // 1.1.6：sub-codepage 缺键按出厂 gb18030（开启）。预设值外的值置为自定义并禁止覆盖。
+        string scp = (m.Get("sub-codepage", "gb18030") ?? string.Empty).Trim();
+        SubCodepageCustom = !(scp.Length == 0 || scp is "auto" or "AUTO" or
+            "gb18030" or "GB18030" or "gbk" or "GBK" or "cp936" or "CP936");
+        SubCodepage = !SubCodepageCustom && !string.Equals(scp, "auto", StringComparison.OrdinalIgnoreCase);
 
         // 字幕默认样式：缺键按出厂默认（面板接管这些键，保存时 PutOrFill 补齐）
         SubFont = m.Get("sub-font", "Microsoft YaHei");
@@ -796,6 +830,15 @@ public sealed class SettingsDraft : ObservableObject
         SubAutoReload = !string.Equals(o.Get("sub_autoreload", "yes"), "no", StringComparison.OrdinalIgnoreCase);
         // 顶部进度条：只有显式写 osd_progress=no 才算关闭；缺键按出厂默认「开启」
         OsdProgress = !string.Equals(o.Get("osd_progress", "yes"), "no", StringComparison.OrdinalIgnoreCase);
+        // 1.1.6：全屏系统时间。off / left / right；缺键按出厂「关闭」
+        string fsc = o.Get("fs_clock", "off");
+        int fsi = Array.IndexOf(FsClockValues, fsc);
+        // Values 与 Labels 同序：off=0, left=1, right=2，下拉 index 直接取原值，别压缩成 0/1
+        // （旧版 fsi<=0?0:1 把 right 读成「左上角」，写入再 +1 又变成 right，界面与实际对不上）
+        FsClockPosIndex = fsi >= 0 ? fsi : 0;   // 未知值按 off
+        FsClock = fsi > 0;
+        // 切集沿用窗口大小：只有显式 no 才算关闭；缺键按出厂「开启」
+        KeepWindowSize = !string.Equals(o.Get("keep_window_size", "yes"), "no", StringComparison.OrdinalIgnoreCase);
         // 1.1.0：脚本存在即改版 OSC 生效（用户脚本同名 osc.lua 会压过 mpv 内置脚本）。
         CustomOsc = File.Exists(s.Locator.OscLua);
         // 1.1.3：显示更多信息。只有显式写 mediainfo=no 才算关闭；缺键按出厂默认「开启」
@@ -806,7 +849,7 @@ public sealed class SettingsDraft : ObservableObject
         NoArtUi = !string.Equals(o.Get("no_art_ui", "yes"), "no", StringComparison.OrdinalIgnoreCase);
         // 阶段 ⑦ 起比例外置到 fit90.conf（原 fit90.lua 里写死 0.9）；老配置的 MyMPC.conf
         // 若还留着 fit_ratio，按它兜底，免得用户升级后比例突然跳回 90%
-        FitRatio = Clamp(ParsePercent(s.Fit90.Get("ratio", o.Get("fit_ratio", "90")), 90), 50, 100);
+        FitRatio = Clamp(ParsePercent(s.Fit90.Get("ratio", o.Get("fit_ratio", "90")), 90), 20, 100);
 
         // single_instance=no 才表示「允许多个实例」；默认 yes = UI 开关关闭
         AllowMultiInstance = string.Equals(o.Get("single_instance", "yes"), "no", StringComparison.OrdinalIgnoreCase);
@@ -999,6 +1042,7 @@ public sealed class SettingsDraft : ObservableObject
         Deinterlace = true; LoopFile = true; AutoPlaylist = true; SavePosition = false; SkipDiscMenu = false;
         CloseAfterPlay = true;
         SubsMatchOsLanguage = true; SubsFallbackForced = false; SubAutoReload = true; OsdProgress = true; CustomOsc = true;
+        FsClock = true; FsClockPosIndex = 1; KeepWindowSize = true; SubCodepage = true; SubCodepageCustom = false; // 1.1.6 出厂默认：全屏系统时间开+左上角、切集沿用窗口、字幕 GB18030 兜底
         OscInfo = true;
         SubFont = "Microsoft YaHei"; SubColor = "#FFFFFFFF";
         SubFontSize = 48; SubLineSpacing = 0; SubBold = false; SubItalic = false;

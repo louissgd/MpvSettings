@@ -151,6 +151,11 @@ public static class WritePlanBuilder
         // 开 = auto（逐行片源不挂反交错，省一层）；关 = no。原来写 yes 会让 60fps 逐行也白做一层。
         Put(MpvLabel, mpvPath, m, "deinterlace", d.Deinterlace ? "auto" : "no", "Deinterlace");
         Put(MpvLabel, mpvPath, m, "loop-file", d.LoopFile ? "inf" : "no", "LoopFile");
+        // 1.1.6：auto-window-resize 恒为 yes —— 首次打开视频仍按视频 100% 开窗。
+        // 切集保留窗口大小由 MyMPC_ui.lua 在第一个 file-loaded 之后运行期翻成 no；
+        // 若直接写 no，首次开窗会停在 mpv 的默认 960×540（本机实测）。
+        // 开关状态在 script-opts/MyMPC.conf 的 keep_window_size，不写这个键的 no。
+        Put(MpvLabel, mpvPath, m, "auto-window-resize", "yes", "KeepWindowSize");
         // 1.1.5：播放完成后关闭播放器。idle=once（默认）= 播完退出进程，idle=yes = 播完留窗。
         // 与 setting.ahk 的 Button10（MpvSyncGlobal）写的是同一个键、同一套值，两条入口互通。
         // 用 Put 而不是 PutOrFill：模板里恒有这一行，用户手上的老配置也都有；
@@ -175,6 +180,23 @@ public static class WritePlanBuilder
                               "「跳过原盘菜单」开关可能不生效；建议删掉这两个段（新版模板已不含）");
         Put(MpvLabel, mpvPath, m, "subs-match-os-language", YesNo(d.SubsMatchOsLanguage), "SubsMatchOsLanguage");
         Put(MpvLabel, mpvPath, m, "subs-fallback-forced", YesNo(d.SubsFallbackForced), "SubsFallbackForced");
+        // 1.1.6：非 UTF-8 文本字幕优先按 GB18030 解码。缺键也要补写：出厂默认就是开，
+        // 用户不点开关也得躲开 uchardet 把 GBK SSA 误判成 BIG5 的乱码。
+        // UTF-8 / BOM 仍由 mpv 先判，所以不会把正常 UTF-8 字幕转坏。
+        string subCp = d.SubCodepage ? "gb18030" : "auto";
+        bool subCpMissing = !m.Has("sub-codepage");
+        if (!Guarded(d, baseline, plan, "SubCodepageCustom", "sub-codepage") &&
+            (subCpMissing || baseline.Changed(d, "SubCodepage")))
+        {
+            plan.For(MpvLabel, mpvPath).Changes.Add(new KeyChange
+            {
+                Key = "sub-codepage",
+                To = subCp,
+                From = subCpMissing ? string.Empty : m.Get("sub-codepage"),
+                Append = subCpMissing,
+                Group = "字幕编码",
+            });
+        }
 
         // 1.1.0：OSC 样式。改版靠用户脚本 scripts\osc.lua 覆盖 mpv 内置 OSC，
         // 所以必须同时管住两处：mpv.conf 的 osc= 和这个脚本文件本身。
@@ -600,7 +622,7 @@ public static class WritePlanBuilder
         //
         // 与 cover-art 一样，放在其它键算完之后：要等这批改动算完，才知道「用户这次是不是真的在保存」。
         bool uiChanged = baseline.Changed(d, "NoArtUi", "FitRatio", "AllowMultiInstance", "SubAutoReload",
-                                          "OsdProgress",
+                                          "OsdProgress", "FsClock", "FsClockPosIndex", "KeepWindowSize",
                                           "RtxVsr", "RtxHdr", "RtxVsrLimitIndex", "RtxHdrPeakIndex",
                                           // 1.0.7：缩略图参数改动要触发 thumbnails.conf 重写。
                                           "ThumbCols", "ThumbRows", "ThumbMaxWidth", "ThumbGap");
@@ -626,9 +648,9 @@ public static class WritePlanBuilder
         if (uiChanged || (wiringMissing && pendingChanges))
         {
             double rawRatio = Math.Round(d.FitRatio);
-            if (rawRatio < 50 || rawRatio > 100)
+            if (rawRatio < 20 || rawRatio > 100)
             {
-                plan.Blockers.Add($"Alt+4 屏幕比例 {rawRatio:0}% 超出 50–100，已阻止写入");
+                plan.Blockers.Add($"Alt+4 屏幕比例 {rawRatio:0}% 超出 20–100，已阻止写入");
             }
             else
             {
@@ -823,6 +845,11 @@ public static class WritePlanBuilder
             ? d.RtxHdrPeakIndex : 3;
         // 1.1.5：原生逆映射与 RTX HDR 互斥，写盘时再兜一次底（防止 patch/导入绕过 GUI）。
         bool nativeInverse = d.HdrSupported && d.HdrModeIndex == 2 && !d.HdrModeCustom;
+        // Values 与下拉 Labels 同序：off=0, left=1, right=2。index 直接用，不要再 +1
+        // （旧版 +1 把界面「左上角」写成 right、「右上角」写成 left）
+        int fsc = d.FsClockPosIndex >= 0 && d.FsClockPosIndex < SettingsDraft.FsClockValues.Length
+            ? d.FsClockPosIndex : 0;
+        string fsClock = d.FsClock ? SettingsDraft.FsClockValues[fsc] : "off";
         var lines = new[]
         {
             "# 由 MPV 设置 EXE 管理，勿手工改动（改设置请用设置程序）",
@@ -830,6 +857,8 @@ public static class WritePlanBuilder
             "single_instance=" + YesNo(!d.AllowMultiInstance),   // UI 是「允许同时运行多个」，脚本要反过来
             "sub_autoreload=" + YesNo(d.SubAutoReload),          // 外挂字幕改动后自动重读（MyMPC_ui.lua 轮询实现）
             "osd_progress=" + YesNo(d.OsdProgress),              // 顶部细横线进度条（MyMPC_ui.lua overlay，默认开）
+            "fs_clock=" + fsClock,                               // 1.1.6 全屏系统时间：off / left / right，出厂默认左（开）
+            "keep_window_size=" + YesNo(d.KeepWindowSize),       // 1.1.6 切集沿用窗口大小（Lua 首集后翻 auto-window-resize）
             // 1.0.2：NVIDIA RTX 视频增强。Lua 侧判断 Windows HDR + 分辨率上限后才真正挂 vf。
             // 静态前提（NVIDIA App 总开关 / 硬件）不满足时用 EnabledForWrite 强制写 no——
             // 草稿层已把开关归零，这里再兜一次底，防止 --default / 导入 / patch 绕过 GUI 时漏写。
