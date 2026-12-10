@@ -126,11 +126,11 @@ public sealed class SettingsDraft : ObservableObject
     private int _fsClockPosIndex;
     internal static readonly string[] FsClockValues = { "off", "left", "right" };
     internal static readonly string[] FsClockLabels = { "关闭", "左上角", "右上角" };
-    // 1.1.6：切集时沿用当前窗口大小。出厂默认开。
+    // 1.1.6：切集时沿用当前窗口大小。出厂默认关（保持 mpv 原生「每集按新视频尺寸重开」）。
     // 实现不是直接写 auto-window-resize=no —— 那样首次打开视频会停在 mpv 的默认 960×540，
     // 而不是视频 100%。MyMPC_ui.lua 在第一个 file-loaded 之后才把该属性翻成 no，
     // 首集照常按视频尺寸开窗，之后手动拖过的窗口尺寸在 playlist-next / prev 时保留。
-    private bool _keepWindowSize = true;
+    private bool _keepWindowSize;
     // 1.1.6：中文文本字幕编码兜底。mpv 的 uchardet 会把本机的 GBK SSA 误判成 BIG5，
     // iconv 转换失败后按 UTF-8-BROKEN 显示就是乱码。写 sub-codepage=gb18030 后，
     // mpv 仍先认 BOM 与合法 UTF-8，只对非 UTF-8 文本字幕用 GB18030 解码。
@@ -294,7 +294,7 @@ public sealed class SettingsDraft : ObservableObject
     /// <summary>系统时间位置：0=左上角，1=右上角。</summary>
     public int FsClockPosIndex { get => _fsClockPosIndex; set => Set(ref _fsClockPosIndex, value); }
     public string[] FsClockOptions { get => FsClockLabels; }
-    /// <summary>切集沿用当前窗口大小。Lua 在首集加载后把 auto-window-resize 翻成 no。</summary>
+    /// <summary>切集沿用当前窗口大小。出厂默认关；开启后 Lua 在首集加载后把 auto-window-resize 翻成 no。</summary>
     public bool KeepWindowSize { get => _keepWindowSize; set => Set(ref _keepWindowSize, value); }
     /// <summary>非 UTF-8 文本字幕优先按 GB18030 解码（mpv.conf: sub-codepage）。</summary>
     public bool SubCodepage { get => _subCodepage; set => Set(ref _subCodepage, value); }
@@ -837,8 +837,8 @@ public sealed class SettingsDraft : ObservableObject
         // （旧版 fsi<=0?0:1 把 right 读成「左上角」，写入再 +1 又变成 right，界面与实际对不上）
         FsClockPosIndex = fsi >= 0 ? fsi : 0;   // 未知值按 off
         FsClock = fsi > 0;
-        // 切集沿用窗口大小：只有显式 no 才算关闭；缺键按出厂「开启」
-        KeepWindowSize = !string.Equals(o.Get("keep_window_size", "yes"), "no", StringComparison.OrdinalIgnoreCase);
+        // 切集沿用窗口大小：只有显式 yes 才算开启；缺键按出厂「关闭」
+        KeepWindowSize = string.Equals(o.Get("keep_window_size", "no"), "yes", StringComparison.OrdinalIgnoreCase);
         // 1.1.0：脚本存在即改版 OSC 生效（用户脚本同名 osc.lua 会压过 mpv 内置脚本）。
         CustomOsc = File.Exists(s.Locator.OscLua);
         // 1.1.3：显示更多信息。只有显式写 mediainfo=no 才算关闭；缺键按出厂默认「开启」
@@ -1042,7 +1042,7 @@ public sealed class SettingsDraft : ObservableObject
         Deinterlace = true; LoopFile = true; AutoPlaylist = true; SavePosition = false; SkipDiscMenu = false;
         CloseAfterPlay = true;
         SubsMatchOsLanguage = true; SubsFallbackForced = false; SubAutoReload = true; OsdProgress = true; CustomOsc = true;
-        FsClock = true; FsClockPosIndex = 1; KeepWindowSize = true; SubCodepage = true; SubCodepageCustom = false; // 1.1.6 出厂默认：全屏系统时间开+左上角、切集沿用窗口、字幕 GB18030 兜底
+        FsClock = true; FsClockPosIndex = 1; KeepWindowSize = false; SubCodepage = true; SubCodepageCustom = false; // 1.1.6 出厂默认：全屏系统时间开+左上角、切集沿用窗口关闭、字幕 GB18030 兜底
         OscInfo = true;
         SubFont = "Microsoft YaHei"; SubColor = "#FFFFFFFF";
         SubFontSize = 48; SubLineSpacing = 0; SubBold = false; SubItalic = false;

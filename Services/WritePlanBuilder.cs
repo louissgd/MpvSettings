@@ -154,7 +154,7 @@ public static class WritePlanBuilder
         // 1.1.6：auto-window-resize 恒为 yes —— 首次打开视频仍按视频 100% 开窗。
         // 切集保留窗口大小由 MyMPC_ui.lua 在第一个 file-loaded 之后运行期翻成 no；
         // 若直接写 no，首次开窗会停在 mpv 的默认 960×540（本机实测）。
-        // 开关状态在 script-opts/MyMPC.conf 的 keep_window_size，不写这个键的 no。
+        // 开关状态在 script-opts/MyMPC.conf 的 keep_window_size（出厂默认 no），不写这个键的 no。
         Put(MpvLabel, mpvPath, m, "auto-window-resize", "yes", "KeepWindowSize");
         // 1.1.5：播放完成后关闭播放器。idle=once（默认）= 播完退出进程，idle=yes = 播完留窗。
         // 与 setting.ahk 的 Button10（MpvSyncGlobal）写的是同一个键、同一套值，两条入口互通。
@@ -858,7 +858,7 @@ public static class WritePlanBuilder
             "sub_autoreload=" + YesNo(d.SubAutoReload),          // 外挂字幕改动后自动重读（MyMPC_ui.lua 轮询实现）
             "osd_progress=" + YesNo(d.OsdProgress),              // 顶部细横线进度条（MyMPC_ui.lua overlay，默认开）
             "fs_clock=" + fsClock,                               // 1.1.6 全屏系统时间：off / left / right，出厂默认左（开）
-            "keep_window_size=" + YesNo(d.KeepWindowSize),       // 1.1.6 切集沿用窗口大小（Lua 首集后翻 auto-window-resize）
+            "keep_window_size=" + YesNo(d.KeepWindowSize),       // 1.1.6 切集沿用窗口大小，出厂默认关（开时才由 Lua 首集后翻 auto-window-resize）
             // 1.0.2：NVIDIA RTX 视频增强。Lua 侧判断 Windows HDR + 分辨率上限后才真正挂 vf。
             // 静态前提（NVIDIA App 总开关 / 硬件）不满足时用 EnabledForWrite 强制写 no——
             // 草稿层已把开关归零，这里再兜一次底，防止 --default / 导入 / patch 绕过 GUI 时漏写。

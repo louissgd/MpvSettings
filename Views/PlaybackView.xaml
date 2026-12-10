@@ -40,7 +40,7 @@
                                   IsEnabled="{Binding FsClock}" />
                     </StackPanel>
                 </controls:OptionRow>
-                <controls:OptionRow Title="切集时沿用当前窗口大小" Description="默认开启。手动拖过的窗口尺寸在下一集/上一集时保留，不再按新视频的 100% 重开；首次打开文件仍按视频尺寸开窗。改动需重启播放器生效">
+                <controls:OptionRow Title="切集时沿用当前窗口大小" Description="默认关闭，每集按新视频尺寸重新开窗。开启后手动拖过的窗口尺寸在下一集/上一集时保留，不再按新视频的 100% 重开；首次打开文件仍按视频尺寸开窗。改动需重启播放器生效">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding KeepWindowSize, Mode=TwoWay}" />
                 </controls:OptionRow>
                 <controls:OptionRow Title="使用改版 OSC" Description="默认开启。改版使用 ModernX 控制条：音轨/字幕显示「音频」/「字幕」，信息按钮打开右键菜单里的「媒体属性」。关闭则删除改版脚本，回到 mpv 原生控制条。改动需重启播放器生效">

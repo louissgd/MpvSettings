@@ -23,7 +23,7 @@
 
 ### 2. 切集时沿用当前窗口大小（开关）
 
-单曲循环关闭时，`playlist-next` / `playlist-prev` 沿用用户手动调过的窗口尺寸，不再按新视频 100% 重开。出厂默认开。
+单曲循环关闭时，`playlist-next` / `playlist-prev` 沿用用户手动调过的窗口尺寸，不再按新视频 100% 重开。出厂默认关（开启后才启用该行为）。
 
 根因（本机实测）：mpv 默认 `auto-window-resize=yes`，切到不同分辨率视频会重开窗；直接设 `no` 又破坏首次开窗
 （首次停在默认空窗尺寸而非视频 100%）；且 `audio-info.conf` 的 `[no-art]` profile 在切集瞬间命中
@@ -78,7 +78,7 @@
 ## 四、验证
 
 - `dotnet build -c Release`：0 警告 0 错误。
-- `--default` 真实写盘（`--config-dir` 指向临时目录，不碰生产）：退出码 0，`fs_clock=left` / `keep_window_size=yes` / `sub-codepage=gb18030`，与出厂默认一致。
+- `--default` 真实写盘（`--config-dir` 指向临时目录，不碰生产）：退出码 0，`fs_clock=left` / `keep_window_size=no` / `sub-codepage=gb18030`，与出厂默认一致。
 - `--plan-only` + `--apply-patch`：验证位置下拉 index 1→`left` / 2→`right` 与界面一致。
 - 真实 mpv：全屏时钟截图确认；切集慢速 6 next + 4 prev、快速 0.18s 连续切换均保持用户尺寸；GBK 字幕正确、Big5/Shift-JIS 误伤已确认；OSC 热区、按钮、tooltip 均已实测。
 - 三处 EXE md5 一致；`grep -a` 确认内嵌资产含新脚本与中文标签。
