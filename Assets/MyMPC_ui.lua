@@ -13,7 +13,7 @@
 --   sub_autoreload  = yes|no      yes = 外挂字幕文件被改动后自动重读（2026-11-17 新增，默认 yes）
 --   osd_progress    = yes|no      底部细横线进度条（2026-11-23 新增，默认 yes；窗口/全屏都显示）
 --   fs_clock        = off|left|right  全屏系统时间（1.1.6 新增，默认 off；只认 fullscreen 属性，不读视频时间）
---   keep_window_size= yes|no      切集沿用当前窗口大小（1.1.6 新增，默认 yes；首集加载后才翻 auto-window-resize）
+--   keep_window_size= yes|no      切集沿用当前窗口大小（1.1.6 新增，默认 no；首集加载后才翻 auto-window-resize）
 --   rtx_vsr         = yes|no      NVIDIA RTX 超分辨率（2026-11-18 新增，默认 yes）
 --   rtx_hdr         = yes|no      NVIDIA RTX Video HDR，SDR→HDR10（默认 yes，需 Windows HDR 开；HDR 源一律跳过）
 --   rtx_vsr_limit   = sd|720p|1080p|1440p   VSR 启用上限，阈值照抄 MPCVR 的 SetSuperRes()
@@ -44,7 +44,7 @@ local o = {
     sub_autoreload = true,
     osd_progress = true,
     fs_clock = "off",
-    keep_window_size = true,
+    keep_window_size = false,
     rtx_vsr = true,
     rtx_hdr = true,
     rtx_vsr_limit = "1080p",
@@ -367,7 +367,7 @@ if o.fs_clock ~= "off" then
 end
 
 -- ============================================================
--- ①d 切集沿用当前窗口大小（1.1.6 新增，默认开）
+-- ①d 切集沿用当前窗口大小（1.1.6 新增，默认关）
 --   不能直接在 mpv.conf 写 auto-window-resize=no：本机实测那样首次打开视频
 --   会停在 mpv 的默认 960×540，而不是视频 100%（1280×720）。
 --   正解是首集加载并开窗完成后（file-loaded + 0.5s）才翻成 no：
