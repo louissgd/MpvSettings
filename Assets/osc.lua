@@ -1793,10 +1793,13 @@ layouts = function ()
     osc_param.areas = {} -- delete areas
 
     -- area for active mouse input
-    add_area('input', get_hitbox_coords(posX, posY, 1, osc_geo.w, 104))
+    add_area('input', get_hitbox_coords(posX, posY, 1, osc_geo.w, 180))
 
     -- area for show/hide
-    add_area('showhide', 0, 0, osc_param.playresx, osc_param.playresy)
+    -- MyMPC 2026-12-10：只在鼠标进入底部控制条区域时才触发 OSC 显示，
+    -- 不再「鼠标在视频画面任意位置滑动就弹出」。
+    -- 180 = 整个 OSC 面板高度（标题行有播放列表/置顶按钮，也需响应鼠标）。画面中央仍不触发。
+    add_area('showhide', get_hitbox_coords(posX, posY, 1, osc_geo.w, 180))
 
     -- fetch values
     local osc_w, osc_h=
@@ -1952,6 +1955,18 @@ layouts = function ()
 								geo.x, geo.y - geo.h, geo.x + geo.w , geo.y + 5)
 	lo.alpha[3] = 0
     lo.button.maxchars = geo.w / 12
+
+    -- MyMPC: 标题行右端两个按钮，x 间隔 50（与下方 ⓘ / 全屏一致）
+    -- an=5 中心对齐：与下方 ⓘ / 全屏按钮用同一 x 锚点，避免文字按钮中心右偏
+    lo = add_layout('pl_show')
+    lo.geometry = {x = osc_geo.w - 87, y = refY - 136, an = 5, w = 40, h = 26}
+    lo.style = osc_styles.TrackLabel
+    lo.visible = (osc_param.playresx >= 600)
+
+    lo = add_layout('tog_ontop')
+    lo.geometry = {x = osc_geo.w - 37, y = refY - 136, an = 5, w = 48, h = 26}
+    lo.style = osc_styles.TrackLabel
+    lo.visible = (osc_param.playresx >= 600)
 end
 
 -- Validate string type user options
@@ -2158,12 +2173,12 @@ function osc_init()
     ne.enabled = (#tracks_osc.audio > 0)
     ne.off = (get_track('audio') == 0)
     ne.visible = (osc_param.playresx >= 540)
-    ne.content = 'AUD'
+    ne.content = '音频'
     ne.tooltip_style = osc_styles.Tooltip
     ne.tooltipF = function ()
 		local msg = texts.off
         if not (get_track('audio') == 0) then
-            msg = (texts.audio .. ' [' .. get_track('audio') .. ' ∕ ' .. #tracks_osc.audio .. '] ')
+            msg = ('音频 [' .. get_track('audio') .. ' ∕ ' .. #tracks_osc.audio .. '] ')
             local prop = mp.get_property('current-tracks/audio/title') --('current-tracks/audio/lang')
             if not prop then
 				prop = texts.na
@@ -2192,12 +2207,12 @@ function osc_init()
     ne.enabled = (#tracks_osc.sub > 0)
     ne.off = (get_track('sub') == 0)
     ne.visible = (osc_param.playresx >= 600)
-    ne.content = 'SUB'
+    ne.content = '字幕'
     ne.tooltip_style = osc_styles.Tooltip
     ne.tooltipF = function ()
 		local msg = texts.off
         if not (get_track('sub') == 0) then
-            msg = (texts.subtitle .. ' [' .. get_track('sub') .. ' ∕ ' .. #tracks_osc.sub .. '] ')
+            msg = ('字幕 [' .. get_track('sub') .. ' ∕ ' .. #tracks_osc.sub .. '] ')
             local prop = mp.get_property('current-tracks/sub/lang')
             if not prop then
 				prop = texts.na
@@ -2288,6 +2303,30 @@ function osc_init()
     ne.tooltipF = function () return '媒体属性' end
     ne.eventresponder['mbtn_left_up'] =
         function () mp.commandv('script-message', 'open-mediainfo') end
+
+    -- MyMPC: 播放列表（标题行右端）。与右键菜单同源，走 MyMPC_playlist.lua 的 input.select 浮层。
+    ne = new_element('pl_show', 'button')
+    ne.content = function () return '列表' end
+    ne.visible = (osc_param.playresx >= 600)
+    ne.tooltip_style = osc_styles.Tooltip
+    ne.tooltipF = function () return '播放列表' end
+    ne.eventresponder['mbtn_left_up'] =
+        function () mp.commandv('script-message-to', 'MyMPC_playlist', 'playlist') end
+
+    -- MyMPC: 播放器窗口置顶。单击 cycle ontop，文字随状态切换。
+    ne = new_element('tog_ontop', 'button')
+    ne.content = function ()
+        if mp.get_property_native('ontop') then return '已置顶' end
+        return '置顶'
+    end
+    ne.visible = (osc_param.playresx >= 600)
+    ne.tooltip_style = osc_styles.Tooltip
+    ne.tooltipF = function ()
+        if mp.get_property_native('ontop') then return '取消窗口置顶' end
+        return '播放器窗口置顶'
+    end
+    ne.eventresponder['mbtn_left_up'] =
+        function () mp.commandv('cycle', 'ontop') end
 
     -- title
     ne = new_element('title', 'button')

@@ -12,6 +12,8 @@
 --   pipe_name       = MyMPC_mpv   必须与 mpv.conf 的 input-ipc-server 一致
 --   sub_autoreload  = yes|no      yes = 外挂字幕文件被改动后自动重读（2026-11-17 新增，默认 yes）
 --   osd_progress    = yes|no      底部细横线进度条（2026-11-23 新增，默认 yes；窗口/全屏都显示）
+--   fs_clock        = off|left|right  全屏系统时间（1.1.6 新增，默认 off；只认 fullscreen 属性，不读视频时间）
+--   keep_window_size= yes|no      切集沿用当前窗口大小（1.1.6 新增，默认 yes；首集加载后才翻 auto-window-resize）
 --   rtx_vsr         = yes|no      NVIDIA RTX 超分辨率（2026-11-18 新增，默认 yes）
 --   rtx_hdr         = yes|no      NVIDIA RTX Video HDR，SDR→HDR10（默认 yes，需 Windows HDR 开；HDR 源一律跳过）
 --   rtx_vsr_limit   = sd|720p|1080p|1440p   VSR 启用上限，阈值照抄 MPCVR 的 SetSuperRes()
@@ -41,6 +43,8 @@ local o = {
     pipe_name = "MyMPC_mpv",
     sub_autoreload = true,
     osd_progress = true,
+    fs_clock = "off",
+    keep_window_size = true,
     rtx_vsr = true,
     rtx_hdr = true,
     rtx_vsr_limit = "1080p",
@@ -318,6 +322,122 @@ mp.register_event("end-file", function()
 end)
 -- 窗口尺寸变化时重画（res_x/res_y 要跟着 osd-dimensions 走）
 mp.observe_property("osd-dimensions", "native", function() pg_draw() end)
+
+-- ============================================================
+-- ①b 全屏系统时间（1.1.6 新增）
+--   os.date() 取的是操作系统本地时间，不是 time-pos / 视频时间码。
+--   只在 fullscreen=yes 时画；窗口模式一退出全屏就 remove，不留残影。
+--   独立 ass-events overlay，与底部进度条、无封面信息窗各画各的，互不覆盖。
+--   2026-12-10 样式调整：fs=24（原 16 偏小），Arial 粗体 + 半透明（alpha&H80& = 50%），
+--   去描边去阴影（\bord0\shad0）；右上角用 \an9 + pos(W-14,8) 贴边。
+--   alpha 不能太大：无描边时字本身难辨，&H80& 是 50%-70% 区间里最实的一端。
+-- ============================================================
+local clov = nil
+local function clock_draw()
+    if o.fs_clock == "off" or not mp.get_property_native("fullscreen") then
+        if clov then clov:remove() end
+        return
+    end
+    local dim = mp.get_property_native("osd-dimensions") or {}
+    local W, H = dim.w or 0, dim.h or 0
+    if W <= 0 or H <= 0 then return end
+    if not clov then
+        local ok, created = pcall(mp.create_osd_overlay, "ass-events")
+        if not ok or not created then
+            msg.warn("[MyMPC/ui] 不支持 ass-events overlay，全屏系统时间跳过")
+            o.fs_clock = "off"
+            return
+        end
+        clov = created
+    end
+    clov.res_x, clov.res_y = W, H
+    local x, an = 14, 7
+    if o.fs_clock == "right" then x = W - 14; an = 9 end
+    clov.data = string.format([[{\an%d\pos(%d,8)\fs24\bord0\shad0\fnArial\b1\alpha&H80&\c&HFFFFFF&}%s]],
+        an, x, os.date("%H:%M"))
+    clov:update()
+end
+
+if o.fs_clock ~= "off" then
+    mp.add_periodic_timer(1, clock_draw)
+    mp.observe_property("fullscreen", "native", clock_draw)
+    mp.observe_property("osd-dimensions", "native", clock_draw)
+    mp.register_event("file-loaded", clock_draw)
+    mp.register_event("end-file", function() if clov then clov:remove() end end)
+end
+
+-- ============================================================
+-- ①d 切集沿用当前窗口大小（1.1.6 新增，默认开）
+--   不能直接在 mpv.conf 写 auto-window-resize=no：本机实测那样首次打开视频
+--   会停在 mpv 的默认 960×540，而不是视频 100%（1280×720）。
+--   正解是首集加载并开窗完成后（file-loaded + 0.5s）才翻成 no：
+--   首集照常按视频尺寸开窗，之后 playlist-next / prev 不再按新视频尺寸重置，
+--   手动拖过的窗口像素尺寸原样继承。翻一次即可，整个进程会话都保持。
+-- ============================================================
+if o.keep_window_size then
+    local flipped = false
+    local saved_w, saved_h = nil, nil
+    local settling = false
+    local function remember()
+        -- 过渡期（切集时 current-tracks/video 会短暂为 nil）+ 全屏都不记
+        if settling or mp.get_property_native("fullscreen") then return end
+        if not mp.get_property_native("current-tracks/video") then return end
+        local d = mp.get_property_native("osd-dimensions") or {}
+        if d.w and d.h and d.w > 0 and d.h > 0 then
+            -- 硬过滤：640x180 是 [no-art] profile 的特征迷你窗，绝不能当成用户尺寸记住。
+            -- 实测多次切集时窗口先变 640x180、current-tracks/video 那一刻还是旧视频
+            -- （非 nil），0.2s 轮询撞上就把它写进 geometry，之后 profile-restore 一直
+            -- 还原成 640x180，窗口卡死。这里直接从源头掐断污染。
+            if d.w < 320 or d.h < 200 then return end
+            local changed = not saved_w or math.abs(saved_w - d.w) > 2 or math.abs(saved_h - d.h) > 2
+            saved_w, saved_h = d.w, d.h
+            -- 关键：稳定态就把 geometry 选项同步成当前窗口尺寸。
+            -- audio-info.conf 的 [no-art] profile 切集瞬间会把 geometry 临时改成
+            -- 640x180，profile-restore=copy 还原到「命中前的值」——也就是这里写入的
+            -- 用户尺寸，而不是 mpv.conf 默认的视频 100%。这样第一次切集就不再出现
+            -- 「还原到视频尺寸 → 0.9s 后再补回用户尺寸」的两段跳变。
+            -- 只在尺寸真的变化时写，避免 osd 事件反馈循环。
+            if changed then
+                mp.set_property("geometry", string.format("%dx%d", saved_w, saved_h))
+            end
+        end
+    end
+    local function restore()
+        settling = false
+        if mp.get_property_native("fullscreen") or not saved_w or not saved_h then return end
+        local d = mp.get_property_native("osd-dimensions") or {}
+        if d.w and (math.abs(d.w - saved_w) > 2 or math.abs(d.h - saved_h) > 2) then
+            -- geometry 只给 wh、不给 xy：本机实测窗口左上角不动，只把客户区尺寸拉回
+            mp.set_property("geometry", string.format("%dx%d", saved_w, saved_h))
+        end
+    end
+    -- 切集一开始就冻结 remember：end-file 早于 profile 命中，此时把 geometry
+    -- 钉回稳定态用户尺寸，让 [no-art] profile-restore=copy 保存的「命中前值」
+    -- 就是用户尺寸。否则快速连续切集时 profile 命中瞬间采样会把 640x180 写进去。
+    mp.register_event("end-file", function()
+        settling = true
+        if saved_w and saved_h and not mp.get_property_native("fullscreen") then
+            mp.set_property("geometry", string.format("%dx%d", saved_w, saved_h))
+        end
+    end)
+    mp.register_event("file-loaded", function()
+        if not flipped then
+            flipped = true
+            mp.add_timeout(0.5, function()
+                mp.set_property("auto-window-resize", "no")
+            end)
+        end
+        -- audio-info.conf 的 no-art profile 在切集瞬间也会命中（current-tracks/video
+        -- 短暂为 nil），把窗口拉成 640x180 再还原；所以等它稳定后补一次精确尺寸。
+        settling = true
+        mp.add_timeout(0.9, restore)
+    end)
+    -- osd-dimensions 的 observe 在「用户手动拖窗口」时不一定触发（实测拖到 1351x900
+    -- 后 geometry 仍为空），所以改用周期轮询：每 0.2s 记一次稳定态尺寸并同步 geometry。
+    -- 这样切集前 geometry 已经是用户手动调过的尺寸，[no-art] profile 的
+    -- profile-restore=copy 还原回来时直接就是正确尺寸，第一次切集也不再两段跳变。
+    mp.add_periodic_timer(0.2, remember)
+end
 
 -- ============================================================
 -- ①c 外挂字幕改动后自动重读（2026-11-17 新增，用户要求，默认开）

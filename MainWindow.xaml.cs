@@ -190,7 +190,7 @@ public partial class MainWindow : Window
         // 着色器缓存是实况数据（数量/体积随时在变），切进画面页就重算一次
         if (page is VideoView video) video.RefreshCache();
         PageScroll.ScrollToTop();   // 共享一个 ScrollViewer，切页不能把上一页的滚动位置带过去
-        PageTitle.Text = key;
+        PageTitle.Text = key == "播放" ? "常用选项" : key;   // key 保持内部字典用，显示名改为「常用选项」
         if (PageMeta.TryGetValue(key, out var meta))
         {
             PageHint.Text = meta.Hint;
