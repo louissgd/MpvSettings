@@ -30,7 +30,7 @@
                 <controls:OptionRow Title="底部进度条" Description="播放时在窗口底部显示一条细横线游标（透明轨道），随进度移动；窗口与全屏都显示。纯音频无封面时由信息窗自己显示进度">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding OsdProgress, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="全屏系统时间" Description="1.1.6 新增。全屏时在左上角或右上角显示很小的系统时间（HH:MM，不是视频播放时间）；窗口模式不显示。改动需重启播放器生效">
+                <controls:OptionRow Title="全屏系统时间" Description="全屏时在左上角或右上角显示很小的系统时间（HH:MM，不是视频播放时间）；窗口模式不显示。改动需重启播放器生效">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding FsClock, Mode=TwoWay}"
                                   Margin="0,0,10,0" VerticalAlignment="Center" />
@@ -40,13 +40,13 @@
                                   IsEnabled="{Binding FsClock}" />
                     </StackPanel>
                 </controls:OptionRow>
-                <controls:OptionRow Title="切集时沿用当前窗口大小" Description="1.1.6 新增，默认开启。手动拖过的窗口尺寸在下一集/上一集时保留，不再按新视频的 100% 重开；首次打开文件仍按视频尺寸开窗。改动需重启播放器生效">
+                <controls:OptionRow Title="切集时沿用当前窗口大小" Description="默认开启。手动拖过的窗口尺寸在下一集/上一集时保留，不再按新视频的 100% 重开；首次打开文件仍按视频尺寸开窗。改动需重启播放器生效">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding KeepWindowSize, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="使用改版 OSC" Description="默认开启。改版使用 ModernX 控制条：音轨/字幕显示 AUD / SUB，信息按钮打开右键菜单里的「媒体属性」。关闭则删除改版脚本，回到 mpv 原生控制条。改动需重启播放器生效">
+                <controls:OptionRow Title="使用改版 OSC" Description="默认开启。改版使用 ModernX 控制条：音轨/字幕显示「音频」/「字幕」，信息按钮打开右键菜单里的「媒体属性」。关闭则删除改版脚本，回到 mpv 原生控制条。改动需重启播放器生效">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding CustomOsc, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="显示更多信息" Description="默认开启。在 AUD / SUB 与 H/W 右侧用浅黄小字显示：视频编码、分辨率、帧率、音频编码、声道 原始→输出（如 AAC 6→2）。按窗口可用宽度自动分档：放不下时逐级精简并在末尾补「…」，鼠标悬停可看短版全量参数与当前硬解方式；4:3 等窄窗口至少保留「分辨率 + …」，再窄才整行隐藏。仅在「使用改版 OSC」开启时有效，改动需重启播放器生效">
+                <controls:OptionRow Title="显示更多信息" Description="默认开启。在「音频」/「字幕」与 H/W 右侧用浅黄小字显示：视频编码、分辨率、帧率、音频编码、声道 原始→输出（如 AAC 6→2）。按窗口可用宽度自动分档：放不下时逐级精简并在末尾补「…」，鼠标悬停可看短版全量参数与当前硬解方式；4:3 等窄窗口至少保留「分辨率 + …」，再窄才整行隐藏。仅在「使用改版 OSC」开启时有效，改动需重启播放器生效">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding OscInfo, Mode=TwoWay}" IsEnabled="{Binding CustomOsc}" />
                 </controls:OptionRow>
             </StackPanel>

@@ -85,10 +85,21 @@
 
 ## 五、EXE
 
-旧 EXE 备份在 `<备份目录>`。最终 EXE md5：`130c36a1391c3f715eff774508a3ef2b`，
+旧 EXE 备份在 `<备份目录>`。最终 EXE md5：`57934577fce105faa4ceb644b7b5cbb8`，
 `<工作目录>/publish/MpvSettings.exe`、`<项目根>/12.mpv/MpvSettings.exe`、`<MPV配置目录>/MpvSettings.exe` 三处一致。
 
-## 六、已知边界
+## 六、发版后修复（字体探测一致性 + 文案）
+
+1. **「全部重置」与 `--default` 字幕字体不一致**：字体探测原先只在 `DefaultProfile.DefaultDraft()` 里调，
+   GUI 重置走 `SettingsDraft.ResetAll()` 会写回静态默认（微软雅黑 48）。现把
+   `ApplyDetectedSubtitleFont` 改为 public，`MainWindow.ResetAll()` / `ResetPage()`（播放页）重置后补调，
+   与 `--default` 同源；`SettingsDraft` 字段初值仍保持静态，避免 GUI 打开与盘上模板不一致。
+   实测两条路径都写 `sub-font=STKaiti` / `sub-font-size=52`。
+2. **界面说明残留**：播放页两处「1.1.6 新增」前缀去掉；「使用改版 OSC」「显示更多信息」里的
+   `AUD / SUB` 改中文「音频」/「字幕」；用户文档同步。
+   脚本与源码里的同类字样属代码注释，用户不可见，保留。
+
+## 七、已知边界
 
 - `sub-codepage=gb18030` 是中文兜底，繁体 Big5 / 日文 Shift-JIS 外挂字幕需关开关或手填对应 codepage。
 - 全屏时钟 `os.date("%H:%M")` 跟系统时区走，不显示秒；stats 开着时左上角计时可能与时钟重叠（默认 stats 关）。
