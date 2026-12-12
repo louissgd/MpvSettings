@@ -42,6 +42,7 @@ public static class BackupService
         "cover-art.conf", "audio-info.conf", "dolby-vision.conf",
         "script-opts\\hdr-autoswitch.conf", "script-opts\\MyMPC.conf",
         "script-opts\\fit90.conf", "script-opts\\context_menu.conf",
+        "script-opts\\mympc-shaders.conf",   // 1.1.7 着色器启用清单
         "scripts\\MyMPC_ui.lua", "scripts\\mpv-settings.lua",
     };
 

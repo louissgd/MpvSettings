@@ -17,9 +17,19 @@ public class SettingCard : ContentControl
     public static readonly DependencyProperty TitleProperty = DependencyProperty.Register(
         nameof(Title), typeof(string), typeof(SettingCard), new PropertyMetadata(string.Empty));
 
+    /// <summary>标题行右侧插槽（计数文字、小按钮）。默认空，不影响普通卡片。</summary>
+    public static readonly DependencyProperty HeaderContentProperty = DependencyProperty.Register(
+        nameof(HeaderContent), typeof(object), typeof(SettingCard), new PropertyMetadata(null));
+
     public string Title
     {
         get => (string)GetValue(TitleProperty);
         set => SetValue(TitleProperty, value);
+    }
+
+    public object HeaderContent
+    {
+        get => GetValue(HeaderContentProperty);
+        set => SetValue(HeaderContentProperty, value);
     }
 }

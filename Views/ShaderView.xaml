@@ -1,0 +1,151 @@
+<UserControl x:Class="MpvSettings.Views.ShaderView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:MpvSettings.Controls"
+             VerticalContentAlignment="Stretch" HorizontalContentAlignment="Stretch">
+    <UserControl.Resources>
+        <!-- 列表开关：比全局 ToggleSwitch(44x24) 小一号。行高压到 28 后原来的尺寸在行里
+             显得太占位置，36x18 正好，勾选态照样一眼能分。 -->
+        <Style x:Key="ShaderToggle" TargetType="CheckBox">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="18" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Grid>
+                            <Border x:Name="Track" CornerRadius="9"
+                                    Background="{StaticResource ToggleOffBrush}" />
+                            <Ellipse x:Name="Knob" Width="14" Height="14"
+                                     Fill="{StaticResource TextBrush}"
+                                     HorizontalAlignment="Left" Margin="2,0,0,0" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background"
+                                        Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right" />
+                                <Setter TargetName="Knob" Property="Margin" Value="0,0,2,0" />
+                                <Setter TargetName="Knob" Property="Fill" Value="{StaticResource AppBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <!-- 整页只有一张卡：着色器清单占满，底边接一行「缓存清理」。
+         原来缓存清理单独一张卡，卡片高度得靠代码算「页面高 − 下卡高度」，
+         而 SettingCard 样式默认带 Margin=0,0,0,16，漏减一个 16 就让整页比视口高、
+         底部空出一截。并进同一张卡后这类相互依赖直接消失：
+         卡片高度 = 本页高度，一行代码。
+         页面高度由主窗口接管（着色器页把页面级 ScrollViewer 切成 Disabled，见
+         MainWindow.FitPageHeight），整页不滚，唯一会滚的是列表自己。
+         渲染后端 / F5 两条固定说明在常用选项页最下面，不在本页。 -->
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 计数与「全关」放卡片头右侧：原来压在列表下方，占一行高度还把列表挤短了 -->
+        <controls:SettingCard x:Name="ShaderCard" Title="着色器（默认全关）" Margin="0">
+            <controls:SettingCard.HeaderContent>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock x:Name="ShaderCountText" VerticalAlignment="Center" Margin="0,0,12,0"
+                               FontSize="12" Foreground="{StaticResource MutedTextBrush}" />
+                    <Button Content="全关" Style="{StaticResource GhostButton}"
+                            Height="24" MinWidth="64" Padding="0" Click="ShaderDisableAll_Click" />
+                </StackPanel>
+            </controls:SettingCard.HeaderContent>
+
+            <Grid>
+                <Grid.RowDefinitions>
+                    <!-- 说明段：只要正文（没有「说明」标题那行），一句话收在一行内 -->
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition x:Name="ListRow" Height="*" />
+                    <!-- 底部缓存清理行：和其它页的 OptionRow 同高，不再单独占一张卡 -->
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Margin="18,8,18,8" TextWrapping="Wrap" FontSize="12"
+                           Foreground="{StaticResource MutedTextBrush}"
+                           Text="放大类与 RTX 超分二选一（同时开会过度锐化，只在窗口放大时生效）；同类只选一个" />
+
+                <!-- 上下都有 1px 分隔线：上面分开说明段，下面分开缓存行（列表滚到半行时
+                     也还有这条线，不会看起来和缓存行粘在一起） -->
+                <Border Grid.Row="1" BorderThickness="0,1,0,1" BorderBrush="{StaticResource CardHeaderBrush}">
+                    <ScrollViewer x:Name="ShaderScroll" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalAlignment="Top"
+                                  CanContentScroll="False" Padding="0,0,6,0">
+                        <ItemsControl x:Name="ShaderList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderThickness="0,0,0,1"
+                                            BorderBrush="{StaticResource CardHeaderBrush}">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="Transparent" />
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource ActiveBgBrush}" />
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <!-- 行高 28（+1px 分隔线）：有分隔线之后不需要 40 那么松。28 里 13px 字和 18 高开关都还居中 -->
+                                        <Grid Height="28">
+                                            <Grid.ColumnDefinitions>
+                                                <!-- 名字列定宽：说明文字才能全部对齐在同一条竖线上，
+                                                     名字最长的一条（Anime4K_AutoDownscalePre_x2）也放得下。 -->
+                                                <ColumnDefinition Width="250" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Name}" FontSize="13"
+                                                       Foreground="{StaticResource TextBrush}"
+                                                       VerticalAlignment="Center" Margin="14,0,10,0"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Tip}" FontSize="12"
+                                                       Foreground="{StaticResource MutedTextBrush}"
+                                                       VerticalAlignment="Center" Margin="14,0,12,0"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip="{Binding Tip}" />
+                                            <CheckBox Grid.Column="2" Style="{StaticResource ShaderToggle}"
+                                                      IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                                      Click="ShaderCheck_Click"
+                                                      ToolTip="{Binding Tip}"
+                                                      VerticalAlignment="Center" Margin="0,0,12,0" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- 缓存清理行：副标题由 RefreshAll() 按 cache 目录实况填，别在 XAML 里写死 -->
+                <Grid Grid.Row="2" Margin="18,8,18,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="着色器缓存" FontSize="13"
+                                   Foreground="{StaticResource TextBrush}" />
+                        <TextBlock x:Name="CacheText" Text="读取中…" FontSize="11" Margin="0,2,0,0"
+                                   Foreground="{StaticResource MutedTextBrush}"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <Button x:Name="ClearCacheBtn" Grid.Column="1" Content="清理缓存"
+                            Style="{StaticResource GhostButton}" VerticalAlignment="Center"
+                            IsEnabled="False" Click="ClearCache_Click" />
+                </Grid>
+            </Grid>
+        </controls:SettingCard>
+    </Grid>
+</UserControl>

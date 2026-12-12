@@ -503,6 +503,32 @@ public sealed class SettingsDraft : ObservableObject
     public int RtxHdrPeakIndex { get => _rtxHdrPeakIndex; set => Set(ref _rtxHdrPeakIndex, value); }
     public string[] RtxHdrPeakOptions => RtxHdrPeakLabels;
 
+    // 1.1.7：着色器启用清单。用「排序后的文件名 | 连接」当单值参与 diff/managed props，
+    // 避免给 list 型 glsl-shaders 做逐行 diff（ConfWriter 会按 key 整批替换，必互相冲掉）。
+    // 实际写入由 WritePlanBuilder 整文件重写 script-opts/mympc-shaders.conf 完成。
+    private string _shaderSelection = string.Empty;
+    /// <summary>已启用着色器的文件名集合，按文件名排序后用 | 连接；空串 = 全关（出厂默认）。</summary>
+    public string ShaderSelection { get => _shaderSelection; set => Set(ref _shaderSelection, value ?? string.Empty); }
+
+    /// <summary>切换某个着色器的勾选态，返回新的清单字符串。UI 层用这个反推 ShaderSelection。</summary>
+    public string ToggleShader(string file, bool enable)
+    {
+        var set = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in (_shaderSelection ?? string.Empty).Split('|', StringSplitOptions.RemoveEmptyEntries))
+            if (!string.IsNullOrWhiteSpace(s)) set.Add(s.Trim());
+        if (enable) set.Add(file); else set.Remove(file);
+        ShaderSelection = string.Join("|", set);
+        return ShaderSelection;
+    }
+
+    public bool IsShaderEnabled(string file)
+    {
+        if (string.IsNullOrWhiteSpace(_shaderSelection)) return false;
+        foreach (var s in _shaderSelection.Split('|', StringSplitOptions.RemoveEmptyEntries))
+            if (string.Equals(s.Trim(), file, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
     // NVIDIA App 侧两个硬开关的实际值（-1 = 未读到）。只读，不参与 diff / 写盘。
     private int _nvVsrAppRaw = -1, _nvHdrAppRaw = -1;
     // Windows HDR 是 Win+Alt+B 随时可切的动态状态（CCD API 直读，非注册表推测）。
@@ -968,6 +994,21 @@ public sealed class SettingsDraft : ObservableObject
         {
             _rtxHdrSuppressedByInverse = true;
             _rtxHdrBeforeInverse = true;
+        }
+
+        // 1.1.7：着色器启用清单。只认本程序写出的 script-opts/mympc-shaders.conf，
+        // 从每个 glsl-shaders-append=~~/shaders/<name> 里抽文件名；排序后 | 连接。
+        // 若文件不存在（老配置 / 全新安装）→ 空串 = 全关，符合出厂默认。
+        {
+            var picked = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in s.Shaders.GetAll("glsl-shaders-append"))
+            {
+                string v = (raw ?? string.Empty).Trim().Trim('"', '\'');
+                int slash = v.LastIndexOf('/');
+                if (slash >= 0) v = v.Substring(slash + 1);
+                if (v.EndsWith(".glsl", StringComparison.OrdinalIgnoreCase)) picked.Add(v);
+            }
+            ShaderSelection = string.Join("|", picked);
         }
 
         // ---- 页 C ----

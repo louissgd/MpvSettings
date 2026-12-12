@@ -47,6 +47,10 @@ public sealed class ConfigLocator
     public string MyMpcOpts => Join("script-opts", "MyMPC.conf");
     public string Fit90Conf => Join("script-opts", "fit90.conf");
 
+    /// <summary>1.1.7：着色器目录与 EXE 独占生成的启用清单（整文件重写，mpv.conf 用 include 引入）。</summary>
+    public string ShadersDir => Join("shaders");
+    public string ShadersConf => Join("script-opts", "mympc-shaders.conf");
+
     /// <summary>1.0.7：n*m 缩略图参数（行列/总宽上限/间距/mpv.exe 路径），由 EXE 独占生成。</summary>
     public string ThumbnailsConf => Join("script-opts", "thumbnails.conf");
 
