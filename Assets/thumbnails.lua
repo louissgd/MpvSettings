@@ -405,6 +405,11 @@ end)
         local cmd = {
             mpv_exe,
             "--no-config",
+            -- 必须关 zimg：image vo 把 tile 出来的 yuv420p 转 rgb24 时走 swscale，
+            -- 本机 zimg+swscale 混用会随机访问冲突（exit 139 / 0xC0000005，
+            -- 日志停在 "using N threads for scaling"）。实测 6 次崩 2 次；
+            -- 关掉 zimg 后 12/12 成功、平均 192ms，比原来靠重试快一个数量级。
+            "--sws-allow-zimg=no",
             "--keep-open=yes",
             "--script=" .. hold,
             "--demuxer-lavf-format=concat",
@@ -453,8 +458,8 @@ end)
             cleanup()
         end
 
-        -- 这套 mpv 构建的 image vo 偶发访问冲突（同一命令重跑就正常），
-        -- 所以失败先重试，最多 3 次。
+        -- image vo 的 swscale 崩溃已由 --sws-allow-zimg=no 解决（见上面 cmd 里的注释），
+        -- 重试保留只作兜底，正常情况第一次就成功。
         local attempt = 0
         local try_compose
         try_compose = function()

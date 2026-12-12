@@ -648,8 +648,30 @@ local function apply_rtx()
     local target_gamma = mp.get_property("video-target-params/gamma") or ""
     local target_prim  = mp.get_property("video-target-params/primaries") or ""
     local desktop_hdr  = target_gamma == "pq" or target_prim == "bt.2020"
-    local hdr = o.rtx_hdr and is_sdr and desktop_hdr
-    local is_10bit = pixel:match("10le$") ~= nil or pixel == "p010"
+
+    -- 【2026-12-13】4:2:2 / 4:4:4 回拷硬解不挂 RTX HDR。
+    -- d3d11vpp 是滤镜层：nvdec-copy 的帧在系统内存（p210 等），挂上去就要每帧整帧上传进
+    -- D3D11 视频处理器再交回 VO。4K 422 10bit 50fps 实测掉 15 帧/秒（解码器
+    -- decoder-frame-drop-count=0，全丢在呈现端）。这类片源的提亮改由 hdr-autoswitch.lua 的
+    -- 原生逆映射接管（inverse-tone-mapping=yes + tone-mapping=spline，libplacebo 着色器，
+    -- 零额外拷贝，同片实测 0 丢帧）。
+    -- 判据只看像素格式：p210 / p410 / p216 / p416 / yuv422p10 / yuv444p10 都是 4:2:2 / 4:4:4。
+    -- 不能用 hwdec-current 的 -copy 后缀当主判据 —— 切换 hwdec 后该属性要等解码器 reinit
+    -- 完成才有值，实测滤镜在 0.85s 就挂上了、那时 hwdec-current 还是空的，判据会漏。
+    local hwcur = (mp.get_property("hwdec-current") or ""):lower()
+    local chroma422_444 = pixel:find("422", 1, true) ~= nil or pixel:find("444", 1, true) ~= nil
+        or pixel:match("^p2%d%d$") ~= nil or pixel:match("^p4%d%d$") ~= nil
+    local skip_true_hdr = chroma422_444
+
+    local hdr = o.rtx_hdr and is_sdr and desktop_hdr and not skip_true_hdr
+    if skip_true_hdr and o.rtx_hdr and is_sdr then
+        msg.info("[MyMPC/rtx] 4:2:2/4:4:4 片源（" .. (hwcur ~= "" and hwcur or "?") ..
+            " / " .. (pixel ~= "" and pixel or "?") .. "）→ 跳过 d3d11vpp RTX HDR，改走原生逆映射")
+    end
+    -- 10bit 判定补上回拷后的格式名：p210 / p410 / p216 / p416 都是 10bit 容器。
+    -- 原来只认 10le 结尾和 p010，10bit 4:2:2 / 4:4:4 片源因此漏掉 format=x2bgr10，
+    -- d3d11vpp 只能自己做 422→RGB 转换。
+    local is_10bit = pixel:match("10le$") ~= nil or pixel:match("^p%d%d%d$") ~= nil
 
     if not vsr and not hdr then rtx_remove() return end
 

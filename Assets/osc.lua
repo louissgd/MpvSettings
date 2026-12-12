@@ -3229,14 +3229,33 @@ mp.observe_property("chapter-list", "native", function(_, list)
     request_init()
 end)
 
--- 顶栏底纹浓度跟输出色彩空间走：HDR 直通（gamma=pq/hlg）时用 hdr_top_alpha，
--- 其余（SDR / vo=gpu 拿不到该属性）保持 0x99。播放中切 HDR 也会即时重绘。
-mp.observe_property('video-out-params', 'native', function(_, v)
-    local hdr = type(v) == 'table' and (v.gamma == 'pq' or v.gamma == 'hlg')
+-- 顶栏底纹浓度跟输出色彩空间走，判据**双看**（1.1.9）：
+--   video-out-params    = VO 真正收到的帧的 gamma
+--   video-target-params = 目标显示空间的 gamma
+-- 单看前者会漏：target-colorspace-hint=yes 时 SDR→PQ 的转换在交换链层完成，
+-- 系统 HDR 开着但没挂 RTX HDR 的 SDR 片源，video-out-params/gamma 仍是 bt.1886，
+-- 于是 HDR 屏上底纹被打回 0x99（40%）——在 PQ 里等于几乎全黑，白字压不住亮画面。
+-- 两者任一为 pq/hlg 即按 HDR 走 hdr_top_alpha，否则 0x99。播放中切 HDR 即时重绘。
+-- 两个属性各自缓存 gamma，回调里只读传入值，不再重复 get_property_native——
+-- video-target-params 里有 max-luma 这类每帧都在变的字段，回调频率很高。
+local out_gamma, tgt_gamma = nil, nil
+
+local function refresh_out_hdr()
+    local hdr = out_gamma == 'pq' or out_gamma == 'hlg'
+        or tgt_gamma == 'pq' or tgt_gamma == 'hlg'
     if hdr ~= out_is_hdr then
         out_is_hdr = hdr
         request_tick()
     end
+end
+
+mp.observe_property('video-out-params', 'native', function(_, v)
+    out_gamma = type(v) == 'table' and v.gamma or nil
+    refresh_out_hdr()
+end)
+mp.observe_property('video-target-params', 'native', function(_, v)
+    tgt_gamma = type(v) == 'table' and v.gamma or nil
+    refresh_out_hdr()
 end)
 
 mp.register_script_message('osc-message', show_message)

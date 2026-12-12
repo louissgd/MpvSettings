@@ -89,7 +89,7 @@ ne.visible = user_opts.mediainfo and (osc_param.playresx >= 1000)
 
 ### 实测先把选项搞清
 
-本机 mpv 构建（`<构建目录>`）里 `autocreate-playlist` 的取值是 **`<no|filter|same>`**，
+本机 mpv 构建（`<mpv构建目录>`）里 `autocreate-playlist` 的取值是 **`<no|filter|same>`**，
 **没有 `same-dir`**（传 `same-dir` 直接 `Error parsing option` / Fatal error，别照网上旧文档写）。
 
 | 选项 | 测试目录（3 个 mp4 + 1 个 m4a + 1 张 jpg） | 结论 |
@@ -303,7 +303,7 @@ POT 的结果，必须加这一条。
 | 当前文件 | 结果 |
 |---|---|
 | `★NSYNC - Tearin' Up My Heart (Promo).mp4` | **8 项**，当前第 3 项（与 POT 截图逐项一致） |
-| `Westlife - Fly Me To The Moon.4K.HEVC.mp4` | 4 项（含 `(Karaoke)` mkv、`_new`、`_new_new`） |
+| `<测试片名>` | 4 项（含 `(Karaoke)` mkv、`_new`、`_new_new`） |
 | `三星4K电视宣传片 驶向新世界.mp4` | 3 项（含 `SDR转HDR 对比`、`RTX VIDEO HDR`） |
 | `N'Sync - Tearin' Up My Heart.vob` | 2 项（两个 vob 版本，不含 ★NSYNC 那 8 个） |
 | `MV1.mp4` | 1 项（`MV1_nyx3.mov` 首 token 不同，不收） |
@@ -392,7 +392,7 @@ end
 | `★NSYNC - Tearin' Up My Heart (Promo).mp4` | 8 | 2 | `(PAL).4K`, `(Promo).4K` |
 | `N'Sync - Tearin' Up My Heart.vob` | 2 | 1 | — |
 | `MV1.mp4` | 1 | 0 | — |
-| 拖入 `<媒体目录>` | 74 | 1 | 未介入（`count > 1` 守卫） |
+| 拖入 `<影视目录>` | 74 | 1 | 未介入（`count > 1` 守卫） |
 
 移动对播放无副作用：`playback-time` 1.00 → 1.21 → 3.00 s 连续，`path` 不变，
 不重载、不丢进度；「上一集」也随之前进。
@@ -428,7 +428,7 @@ end
 1. **`norm()` 删「第一个点之后」**：`Daredevil.Born.Again.S01E09.Straight.to.Hell...`
    归一化后只剩 `daredevil`，与空格命名的同一集（`daredevil born again s01e09 ...`）
    相似度 0.189。越是标准 release 命名，信息丢得越干净。
-2. **尾部标签稀释**：`9-1-1 Nashville S01E08 1080p WEB h264-ETHEL` 与
+2. **尾部标签稀释**：`<测试片名>` 与
    `… All Hands 1080p AMZN WEB-DL DDP5 1 H 264-NTb` 相似度 0.709，差 0.011 过不了阈值；
    文件名大半是分辨率/编码/组名，阈值怎么调都两头不讨好。
 3. **首 token 撞车**：`The Sandman` 与 `The Boys` 的 norm 都被截成 `the`，相似度 1.000，
