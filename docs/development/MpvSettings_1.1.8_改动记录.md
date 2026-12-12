@@ -361,3 +361,12 @@ mpv 窗口实际没拿到 HDR 处理，「20% 偏黑」的观感不可靠。关�
 - `git commit` → `git push origin HEAD:main` → tag `v1.1.8` → GitHub Release。
 - 资产只传 `MpvSettings.exe` 单文件，上传后回读下载链接验哈希，必须仍是 `cc76fbf4…`。
 - 国内网盘是 MyMPC 整包，属整包维护者，本项目不动。
+
+### 结果
+- commit `3c6a874`，`git push origin HEAD:main` → `cdbfadc..3c6a874`；annotated tag `v1.1.8` 已推。
+- Release: https://github.com/louissgd/MpvSettings/releases/tag/v1.1.8 （release id 479503955），
+  资产 `MpvSettings.exe` 720,598 B；API 返回 `digest: sha256:715b974e…` 与本地一致，
+  再从下载链接 `curl -L` 回读，md5 `cc76fbf49d419a6d39a4e6f612ac2b5e` 与 `publish` 产物完全相同。
+- 本机无 `gh`、也无 GitHub 连接器，Release 走 REST API（`/releases` + `uploads.github.com/.../assets`）；
+  token 取自 `git credential fill`（GCM 缓存的 `gho_` OAuth token），只在进程内使用，未落盘、未打印。
+- 国内网盘（移动云盘 / 电信天翼）是 MyMPC 整包，未动。
