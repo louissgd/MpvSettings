@@ -258,3 +258,20 @@ thumb_engine 略快是因为它跳 IDCT/loop filter 且只输出 640×360；cont
 - 但 **mpv.exe 一旦改名（比如换成 MyMPC.exe），`"mpv"` 就搜不到，子进程创建失败**。
   真要移植必须显式写 `thumb_engine-binpath=<绝对路径>`。
 - 网络流还要 `network=yes`；ffmpeg 后端不支持流媒体（代码里标了 TODO）。
+
+---
+
+## 10. 发版结果（2026-12-13 00:52）
+
+- commit `b069b6d` → `git push origin HEAD:main`（`04fd0de..b069b6d`）；annotated tag `v1.1.9` 已推。
+- Release https://github.com/louissgd/MpvSettings/releases/tag/v1.1.9 （release id 479649486），
+  资产 `MpvSettings.exe` 723,158 B / `digest: sha256:ce36883b…`，与本地 `publish` 产物 sha256 完全一致。
+  回读下载链接这一步被本机网络策略拦（GitHub 下载域连接被重置），改用 GitHub 侧 digest 做等价验证。
+- `--default` 写盘验证（临时配置目录 `<工作目录>\def_test\portable_config`，退出码 0）：
+  `osc=no` / `border=no` / `sub-codepage=gb18030` / `fs_clock=left` / `keep_window_size=no` /
+  `sws-allow-zimg=no` 全部写出；写回的 `scripts\osc.lua` 去 CR 后 md5 `5fb2abcc…` 与生产版一致，
+  确认 EXE 内嵌的是双判据版本。**EXE 写出脚本时统一 LF**，生产目录那份是 CRLF（git autocrlf），
+  内容一致、md5 不同——别再拿行尾差异判断副本新旧。
+- `<安装包脚本>` 第 85 行组件描述 1.1.8 → 1.1.9（GBK 字节替换，备份 `MyMPC_x64.iss.bak_1.1.8_20261213_0049`）。
+- 顺带补 1.1.4 历史记录的脱敏（`<mpv构建目录>`、`<影视目录>`、两处测试片名 → 占位符），
+  脱敏自检三条全过（敏感模式为空 / 内链无断 / `dotnet build` 零错误）。
