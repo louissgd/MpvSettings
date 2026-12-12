@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     {
         ["播放"]   = ("常规播放、纯音频封面 / 信息窗、Alt+4 屏幕缩放与单实例", "mpv.conf · audio-info.conf"),
         ["画面"]   = ("HDR 与色调映射、拖动窗口时的比例行为", "mpv.conf · hdr-autoswitch.conf"),
+        ["着色器"] = ("GLSL 着色器清单与缓存清理", "shaders · mympc-shaders.conf"),
         ["音频"]   = ("BassMax 音效：滤镜常驻，开关只改注册表", "mpv.conf · HKCU\\Software\\BassMax"),
         ["截图"]   = ("截图格式、位置与高位深", "mpv.conf"),
         ["快捷键"] = ("点击键位框录键 · 只写改动过的行", "input.conf"),
@@ -77,6 +78,7 @@ public partial class MainWindow : Window
 
         _pages["播放"]   = new PlaybackView();
         _pages["画面"]   = new VideoView();
+        _pages["着色器"] = new ShaderView();
         _pages["音频"]   = new AudioView();
         _pages["截图"]   = new ScreenshotView();
         _pages["快捷键"] = new ShortcutsView();   // 绑定 DataContext.Shortcuts（阶段 ⑥ 起真正参与草稿与写盘）
@@ -118,6 +120,13 @@ public partial class MainWindow : Window
                     timer.Stop();
                     if (page.Length > 0) ShowPage(page);
                     UpdateLayout();
+                    // 验证用：--shot-scroll=600 先把页面滚下去再拍，用来检查首屏之外
+                    // 的卡片（着色器清单这类长列表在页面中段，不滚拍不到）。
+                    if (double.TryParse(ArgValue(args, "--shot-scroll="), out double scrollTo) && scrollTo > 0)
+                    {
+                        PageScroll.ScrollToVerticalOffset(scrollTo);
+                        UpdateLayout();
+                    }
                     SaveVisual(shot);
                     Application.Current.Shutdown();
                 };
@@ -187,8 +196,8 @@ public partial class MainWindow : Window
         // 关于页的备份目录是代码填的（XAML 里只是占位），切进来就刷新一次，
         // 不依赖 Loaded 事件——截图钩子会在 Loaded 派发前就渲染。
         if (page is AboutView about) about.RefreshDir();
-        // 着色器缓存是实况数据（数量/体积随时在变），切进画面页就重算一次
-        if (page is VideoView video) video.RefreshCache();
+        // 着色器缓存与清单是实况数据（数量/体积随时在变），切进着色器页就重算一次
+        if (page is ShaderView shader) shader.RefreshAll();
         PageScroll.ScrollToTop();   // 共享一个 ScrollViewer，切页不能把上一页的滚动位置带过去
         PageTitle.Text = key == "播放" ? "常用选项" : key;   // key 保持内部字典用，显示名改为「常用选项」
         if (PageMeta.TryGetValue(key, out var meta))
@@ -197,14 +206,74 @@ public partial class MainWindow : Window
             ConfigLabel.Text = meta.Config;
         }
 
-        // 页 E / 关于页没有 OptionRow，搜索对它们无意义（1.3 明确不做页内搜索）
-        bool searchable = key is not ("快捷键" or "关于");
+        // 页 E / 关于页没有 OptionRow，搜索对它们无意义（1.3 明确不做页内搜索）。
+        // 着色器页的列表项不是 OptionRow，搜索会只剩说明段，一并禁用。
+        bool searchable = key is not ("快捷键" or "关于" or "着色器");
         if (_locator.IsUsable) SearchBox.IsEnabled = searchable;
         SearchPlaceholder.Opacity = searchable && _locator.IsUsable ? 1.0 : 0.45;
 
-        // 视觉树刚换，等一次布局再过滤
-        Dispatcher.BeginInvoke(new Action(ApplySearch), System.Windows.Threading.DispatcherPriority.Loaded);
+        // 视觉树刚换：先同步切一次滚动模式。--shot 截图那条路只等 400ms 渲染一帧，
+        // 排到 Dispatcher 会拍到「还没切模式」的中间状态（着色器页整页溢出、双滚动条）。
+        FitPageHeight();
+        FitToolbar();
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            FitPageHeight();
+            ApplySearch();
+        }), System.Windows.Threading.DispatcherPriority.Loaded);
     }
+
+    /// <summary>
+    /// 着色器页要「整页不滚、只有列表内滚」。
+    /// 两步缺一不可：
+    /// ① 页面级 ScrollViewer 切成 Disabled —— 内容按视口高度约束测量，页面永远不出第二条滚动条
+    ///    （用 Auto 时内容测到无限高，Grid 的 * 行必塌）。
+    /// ② PageHost.Height 钉成 PageScroll.ActualHeight 减去上下 Padding —— 因为
+    ///    ScrollContentPresenter 在 Disabled 下是按内容的 DesiredSize 排布的，光靠
+    ///    VerticalContentAlignment=Stretch 撑不满：Grid 的 * 行只拿到列表自己的 desired，
+    ///    结果整页比视口矮一截，缓存卡片下面空出百来像素（用户截图里那个红框）。
+    ///    这里用 ActualHeight 而不是 ViewportHeight：ActualHeight 是布局后的真实高度，
+    ///    不会像 ViewportHeight 那样在 SizeChanged 那一刻还是旧值（旧值钉下去会让内容超高）。
+    ///    订阅 PageScroll.SizeChanged 而不是窗口 SizeChanged，保证每次都是最新高度。
+    /// 其它页 ClearValue 恢复自动高度，照旧由 PageScroll 滚动。
+    /// </summary>
+    private void FitPageHeight()
+    {
+        if (_currentPage != "着色器")
+        {
+            if (PageScroll.VerticalScrollBarVisibility != ScrollBarVisibility.Auto)
+                PageScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            PageHost.ClearValue(FrameworkElement.HeightProperty);
+            return;
+        }
+
+        if (PageScroll.VerticalScrollBarVisibility != ScrollBarVisibility.Disabled)
+            PageScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+
+        double viewport = PageScroll.ActualHeight - PageScroll.Padding.Top - PageScroll.Padding.Bottom;
+        if (viewport <= 0) return;          // 还没布局过，等 SizeChanged 再来
+        PageHost.Height = viewport;
+    }
+
+    private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        FitPageHeight();
+        FitToolbar();
+    }
+
+    /// <summary>
+    /// 窄窗口（&lt; 760 DIP）把配置标签整块藏掉：那串「shaders · mympc-shaders.conf」
+    /// 要两百来像素，最小宽度 700 DIP 时会把左边标题栏挤到只剩几十像素，
+    /// 副标题直接被截成「GLSL 着色器…」。它的信息在底部状态栏里也有，窄时先让位。
+    /// </summary>
+    private void FitToolbar()
+    {
+        var want = ActualWidth >= 760 ? Visibility.Visible : Visibility.Collapsed;
+        if (ConfigChip.Visibility != want) ConfigChip.Visibility = want;
+    }
+
+    /// <summary>ScrollViewer 自身尺寸变了（含换了滚动模式）才重算，ActualHeight 这时已是新值。</summary>
+    private void PageScroll_SizeChanged(object sender, SizeChangedEventArgs e) => FitPageHeight();
 
     // ==================== 搜索：只做行过滤 ====================
 
@@ -493,6 +562,10 @@ public partial class MainWindow : Window
     // 目录不用自己拼：ConfigLocator.CacheDir 就是 <ConfigDir>\cache，
     // 与 setting.ahk 的 MpvCacheDir() 同一个位置。
     public ShaderCacheService.StatResult CacheStat() => ShaderCacheService.Stat(_locator.CacheDir);
+
+    /// <summary>1.1.7：着色器清单。Locator 保持 private，由主窗口按草稿现选扫 shaders 目录。</summary>
+    public ShaderListService.ScanResult ShaderScan()
+        => ShaderListService.Scan(_locator.ShadersDir, _draft.ShaderSelection);
 
     public void ClearShaderCache()
     {

@@ -31,9 +31,11 @@
     <SolidColorBrush x:Key="DangerBrush"        Color="#FF9A9A" />
     <SolidColorBrush x:Key="DangerBgBrush"      Color="#3A2626" />
 
-    <!-- 滚动条滑块：常态接近边框色，悬停提亮，拖动走强调色 -->
-    <SolidColorBrush x:Key="ScrollThumbBrush"      Color="#435A40" />
-    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#5E7F57" />
+    <!-- 滚动条滑块：常态接近边框色，悬停提亮，拖动走强调色。
+         1.1.7：原来 #435A40 压在卡片底色 #243723 上几乎看不出滑块，用户直接反馈
+         「没有滚动条」。亮一档到 #6E9166，保证在卡片内和页面底色上都能看见。 -->
+    <SolidColorBrush x:Key="ScrollThumbBrush"      Color="#6E9166" />
+    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#93B58C" />
 
     <!-- 配置不可用时的整窗遮罩（与 AppBrush 同色，带 90% 不透明度） -->
     <SolidColorBrush x:Key="OverlayBrush"          Color="#E6131F11" />
@@ -57,17 +59,30 @@
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
+                                <!-- 内容行用 *：卡片被拉伸时内容才能跟着长高（着色器页的列表
+                                     靠这一行吃掉剩余空间）。放在 StackPanel 里测量无限高时
+                                     star 行仍按内容尺寸，等于原来的 Auto。 -->
+                                <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
                             <Border Grid.Row="0" Background="{StaticResource CardHeaderBrush}"
                                     CornerRadius="7,7,0,0" Padding="18,10">
-                                <StackPanel Orientation="Horizontal">
-                                    <Rectangle Width="3" Height="14" RadiusX="1.5" RadiusY="1.5"
-                                               Fill="{StaticResource AccentBrush}" Margin="0,0,10,0" />
-                                    <TextBlock Text="{TemplateBinding Title}" FontSize="13"
-                                               FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
+                                <!-- 两列：标题吃剩余宽度，右侧给 HeaderContent（计数 + 小按钮）。
+                                     Grid 而不是 StackPanel，HeaderContent 才能贴到卡片头右端。 -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Rectangle Width="3" Height="14" RadiusX="1.5" RadiusY="1.5"
+                                                   Fill="{StaticResource AccentBrush}" Margin="0,0,10,0" />
+                                        <TextBlock Text="{TemplateBinding Title}" FontSize="13"
+                                                   FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <ContentPresenter Grid.Column="1" Content="{TemplateBinding HeaderContent}"
+                                                      VerticalAlignment="Center" />
+                                </Grid>
                             </Border>
                             <ContentPresenter Grid.Row="1" />
                         </Grid>

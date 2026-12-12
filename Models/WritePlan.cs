@@ -224,6 +224,8 @@ public sealed class DraftBaseline
         "VideoLevelsIndex", "VideoLevelsCustom", "OnlyFullscreen", "KeepWindowAspect", "SnapWindow",
         // 页 B（1.0.2 RTX 增强：漏登记会让每次保存都把它当成「改过」，整文件重写 MyMPC.conf）
         "RtxVsr", "RtxHdr", "RtxVsrLimitIndex", "RtxHdrPeakIndex",
+        // 页 B（1.1.7 着色器：单值 | 连接清单，漏登记会让每次保存都判成「改过」）
+        "ShaderSelection",
         // 页 C（VolumeCap100 / ExternalAudioAuto 是新增的，漏登记会让每次保存都当成「改过」）
         "AfEnabled", "BassMaxEnabled", "VolumeCap100", "ExternalAudioAuto", "Bass", "Treble", "Drive", "PresetIndex",
         "AudioChannelsIndex", "AudioChannelsCustom",

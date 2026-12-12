@@ -156,5 +156,19 @@
             </StackPanel>
         </controls:SettingCard>
 
+        <!-- 从「着色器」页搬来：这两条是固定说明，放那一页只会挤掉列表高度。
+             用不着草稿绑定，纯展示。 -->
+        <controls:SettingCard Title="渲染与对比">
+            <StackPanel>
+                <controls:OptionRow Title="渲染后端" Description="渲染方式固定为 gpu-next + d3d11，不提供更改"
+                                    IsNote="True">
+                    <TextBlock Text="gpu-next · d3d11" FontSize="12"
+                               Foreground="{StaticResource WeakTextBrush}" />
+                </controls:OptionRow>
+                <controls:OptionRow Title="F5 色调增强 A/B 对比" Description="播放时按 F5 可以在「当前档位」和「原片」之间对比"
+                                    IsNote="True" />
+            </StackPanel>
+        </controls:SettingCard>
+
     </StackPanel>
 </UserControl>

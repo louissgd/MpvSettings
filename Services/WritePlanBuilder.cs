@@ -23,6 +23,7 @@ public static class WritePlanBuilder
     private const string MpvLabel = "mpv.conf";
     private const string HdrLabel = "script-opts\\hdr-autoswitch.conf";
     private const string CoverLabel = "cover-art.conf";
+    private const string ShadersLabel = "script-opts\\mympc-shaders.conf";
     private const string InputLabel = "input.conf";
     private const string AudioInfoLabel = "audio-info.conf";
     private const string MyMpcLabel = "script-opts\\MyMPC.conf";
@@ -569,6 +570,55 @@ public static class WritePlanBuilder
                         ? "cover-art.conf 已存在但未接入（mpv.conf 缺 include 行），本次将补回并按其内容重写"
                         : "cover-art.conf 尚未创建，本次将新建并按本窗口设置写入");
             }
+        }
+
+        // ==================== 页 B · 着色器清单（1.1.7，独立 conf + include） ====================
+        // 不把 glsl-shaders-append 写进 mpv.conf：它是可重复 list 键，ConfWriter 按 key
+        // 整批替换会互相冲掉。改为 EXE 独占整文件写 script-opts/mympc-shaders.conf，
+        // mpv.conf 只用一行 include 引入；include 用 AppendOnly，绝不动别人的 include 行。
+        // ShaderSelection 变化 → 重写清单；清单文件缺失但有选择 → 顺带补建并补 include。
+        bool shaderChanged = baseline.Changed(d, "ShaderSelection");
+        // 全关且清单文件不存在时不动盘（出厂默认就是没有这个文件的状态）。
+        // 只有「用户勾了着色器但文件/接入缺失」或「清单已存在需要按新勾选重写」才动手。
+        var selNow = (d.ShaderSelection ?? string.Empty)
+            .Split('|', StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => x.Trim())
+            .Where(x => x.Length > 0 && x.EndsWith(".glsl", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        bool shaderNeedsWrite = shaderChanged
+                                || (s.Shaders.Exists && !m.HasInclude("script-opts/mympc-shaders.conf"))
+                                || (s.Shaders.Exists && selNow.Count == 0 && s.Shaders.GetAll("glsl-shaders-append").Count > 0);
+        if (shaderNeedsWrite)
+        {
+            var sel = selNow;
+            string nl = s.Shaders.Exists && !s.Shaders.Crlf ? "\n" : "\r\n";
+            var sb = new System.Text.StringBuilder();
+            sb.Append("# MyMPC 着色器启用清单 · 由 MPV 简单设置独占生成，请勿手工编辑").Append(nl);
+            sb.Append("# 勾选在「画面 → 着色器」里改；默认全部关闭").Append(nl);
+            foreach (var f in sel)
+                sb.Append("glsl-shaders-append=~~/shaders/").Append(f).Append(nl);
+
+            string want = sb.ToString();
+            if (!s.Shaders.Exists || !Same(s.Shaders.RawText, want))
+            {
+                var sh = plan.For(ShadersLabel, s.Locator.ShadersConf);
+                sh.NewContent = want;
+                sh.IsCreate = !s.Shaders.Exists;
+                sh.WholeFileKind = "着色器启用清单";
+            }
+            if (!m.HasInclude("script-opts/mympc-shaders.conf"))
+                plan.For(MpvLabel, mpvPath).Changes.Add(new KeyChange
+                {
+                    Key = "include",
+                    To = "~~/script-opts/mympc-shaders.conf",
+                    Append = true,
+                    AppendOnly = true,
+                    Group = "着色器清单接入",
+                });
+            if (!shaderChanged && sel.Count > 0)
+                plan.Warnings.Add("着色器清单文件缺失或未接入，本次按当前勾选重建并补回 include 行");
         }
 
         // ==================== 页 E · 快捷键（input.conf，阶段 ⑥） ====================

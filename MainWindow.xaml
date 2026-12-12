@@ -1,8 +1,9 @@
-<!-- 最小尺寸 880x540 —— 由内容实测得出，不是拍的：
-     顶部工具行的「配置标签 + 搜索框 + 全部重置 + 重置页面」在 Auto 列里合计约 490 DIP，
-     加导航 56、页面 padding 48、标题区留 220 后约 820 是硬下界（760 时标题区已被挤扁、
-     提示文字只剩半句）；取 880x540 留 60x40 余量。逐页渲染验证见
-     `_verify/min/shot880_*.png` 与 `MpvSettings_1.0.4_改动记录.md`。
+<!-- 最小尺寸 880x650（DIP）—— 用户量的是物理像素：150% DPI 下 1000px 物理 = 667 DIP，
+     所以默认高 667、下限 650（≈975 物理），在 3840x2160 上占 1000/2160 高，不再吃掉 2/3 屏幕。
+     着色器页在这一档显示 7 行列表（行高 34 + 分隔线 1），逐高度渲染验证见
+     `D:\mpvbuild\UI-shader-667.png`。
+     宽度下限 880 来自顶部工具行实测算：配置标签 + 搜索框 + 全部重置 + 重置页面
+     在 Auto 列里合计约 490 DIP，加导航 56、页面 padding 48 后约 820 是硬下界。
      ⚠ 光写在这两个属性上没用：本窗在 WM_GETMINMAXINFO 里接管了消息（handled=true），
      WPF 自己把 MinWidth/MinHeight 换算成 ptMinTrackSize 的那段被整段跳过，
      修复前实测 ptMinTrackSize = 0x0（能拖到任意小）。换算现在补在
@@ -12,9 +13,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="MPV 简单设置" Icon="pack://application:,,,/Assets/MpvSettings.ico"
-        Height="680" Width="1000" MinHeight="540" MinWidth="880"
-        WindowStyle="None" ResizeMode="CanResize"
-        StateChanged="Window_StateChanged"
+        Height="666.67" Width="800" MinHeight="533.33" MinWidth="700"        WindowStyle="None" ResizeMode="CanResize"
+        StateChanged="Window_StateChanged" SizeChanged="Window_SizeChanged"
         SourceInitialized="Window_SourceInitialized"
         Background="{StaticResource AppBrush}"
         FontFamily="Segoe UI, Microsoft YaHei"
@@ -137,6 +137,13 @@
                                   Width="18" Height="18" Stretch="Uniform" StrokeThickness="1.5"
                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type RadioButton}}}" />
                         </RadioButton>
+                        <RadioButton x:Name="NavShader" Tag="着色器" ToolTip="着色器"
+                                     Style="{StaticResource NavRadio}" Checked="Nav_Checked">
+                            <!-- 层叠三角：多 shader 串成一条链 -->
+                            <Path Data="M 8,2 L 14.5,5.5 L 8,9 L 1.5,5.5 Z M 2.2,8.6 L 8,11.4 L 13.8,8.6"
+                                  Width="18" Height="18" Stretch="Uniform" StrokeThickness="1.5"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type RadioButton}}}" />
+                        </RadioButton>
                         <RadioButton x:Name="NavAudio" Tag="音频" ToolTip="音频"
                                      Style="{StaticResource NavRadio}" Checked="Nav_Checked">
                             <Path Data="M 2,6 L 6,6 L 10,2 L 10,14 L 6,10 L 2,10 Z M 12,5 A 4,4 0 0 1 12,11"
@@ -191,7 +198,9 @@
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top"
                                     HorizontalAlignment="Right" Height="34">
-                            <Border Style="{StaticResource Chip}" VerticalAlignment="Center" Margin="0,0,10,0">
+                            <!-- 窄窗口时整块隐藏（Code: FitToolbar），省出约 185px 给标题和副标题 -->
+                            <Border x:Name="ConfigChip" Style="{StaticResource Chip}"
+                                    VerticalAlignment="Center" Margin="0,0,10,0">
                                 <TextBlock x:Name="ConfigLabel" Text="配置：mpv.conf" FontSize="11"
                                            MaxWidth="240" TextTrimming="CharacterEllipsis"
                                            Foreground="{StaticResource SubTextBrush}" />
@@ -216,11 +225,21 @@
                 </Border>
 
                 <!-- Margin 右侧 8：WindowChrome 的 ResizeBorderThickness=6 会占用窗口最右侧
-                     6px 作为拉伸命中区，滚动条贴着边会整条点不到、拖不动，必须留出这段空隙。 -->
+                     6px 作为拉伸命中区，滚动条贴着边会整条点不到、拖不动，必须留出这段空隙。
+                     VerticalContentAlignment=Stretch：着色器页把滚动切成 Disabled 后，内容是
+                     被约束在视口内的（不是无限高），靠这一条 PageHost 才能撑满整页；
+                     其它页在 Auto 下测量无限高，Stretch 对它们没有影响。 -->
                 <ScrollViewer x:Name="PageScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled" Padding="24,4,24,24"
+                              VerticalContentAlignment="Stretch"
+                              SizeChanged="PageScroll_SizeChanged"
                               Margin="0,0,8,0">
-                    <ContentControl x:Name="PageHost" />
+                    <!-- VerticalContentAlignment 必须显式 Stretch：ContentControl 默认 Top，
+                         着色器页钉了 PageHost.Height 之后，页面仍会按自己的内容高度贴顶，
+                         底部空出一截（缓存卡下面那个红框空白）。 -->
+                    <ContentControl x:Name="PageHost"
+                                    VerticalContentAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch" />
                 </ScrollViewer>
             </Grid>
         </Grid>
