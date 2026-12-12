@@ -34,7 +34,7 @@ public sealed class ShortcutGroupDef
 }
 
 /// <summary>
-/// 页 E 的 39 行固定清单（规格第 3 节页 E / 1.3 节）。
+/// 页 E 的 40 行固定清单（规格第 3 节页 E / 1.3 节）。
 /// 默认表版本固定为 mpv 0.42.0；换 mpv 大版本时改这张表即可，不在启动时跑 mpv 导出（32 条不值得拉长打开时间）。
 /// 1.0.4 起播放统计两条为本包发行时自带的强绑定：Tab = 临时显示（同 PotPlayer），
 /// Ctrl+j = 常显切换（同 MPC-HC/BE）；mpv 原默认 i / I 是弱绑定，仍然可用。
@@ -111,10 +111,13 @@ public static class ShortcutCatalog
         },
         new ShortcutGroupDef
         {
-            Name = "E4 · 本包专属（10 行已有值）",
+            Name = "E4 · 本包专属（11 行已有值）",
             Rows =
             {
                 D("e4.tone-ab", "色调增强 A/B 对比", "script-message tone-ab", "F5", ship: true),
+                // 1.1.8：着色器 A/B。只清空运行时的 glsl-shaders，不动配置里的勾选。
+                D("e4.shader-ab", "着色器 A/B 对比", "script-message shader-ab", "Shift+F5",
+                  "与 F5 同一思路：按一下停用全部着色器，再按恢复", ship: true),
                 D("e4.hdr-status", "查看 HDR 状态", "script-message hdr-status", "F6", ship: true),
                 D("e4.hdr-toggle", "HDR 直通 / 色调映射", "script-message hdr-toggle", "F7", ship: true),
                 D("e4.hdr-restore", "恢复系统 HDR", "script-message hdr-restore", "F8",

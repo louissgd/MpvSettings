@@ -6,11 +6,12 @@
 
 > **读表注意**：默认绑定是 `is_weak=true` 的弱绑定，`input.conf` 里的行是强绑定（priority 15），同键时强绑定直接覆盖弱绑定。`--input-default-bindings` 默认为 `yes`（本包 `mpv.conf` 未关闭），所以这 220 条全部默认生效。
 
-## 一、本包已自定义的 10 行（`portable_config\input.conf`）
+## 一、本包已自定义的 11 行（`portable_config\input.conf`）
 
 | 键 | 命令 | 原默认绑定 | 说明 |
 |---|---|---|---|
 | `F5` | `script-message tone-ab` | —（原本未绑定） | 色调增强 A/B 对比（tone-ab.lua） |
+| `Shift+F5` | `script-message shader-ab` | —（原本未绑定） | 着色器 A/B 对比（shader-ab.lua） |
 | `F6` | `script-message hdr-status` | —（原本未绑定） | 查看 HDR 状态 |
 | `F7` | `script-message hdr-toggle` | —（原本未绑定） | HDR 直通 / 色调映射切换 |
 | `F8` | `script-message hdr-restore` | `show-text ${playlist}` | 恢复系统 HDR 原始状态 |

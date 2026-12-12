@@ -203,6 +203,13 @@ public static class WritePlanBuilder
         // 所以必须同时管住两处：mpv.conf 的 osc= 和这个脚本文件本身。
         // 只写 osc=yes 而不删脚本是无效的——mpv 发现同名用户脚本就不会加载内置 OSC。
         PutOrFill(MpvLabel, mpvPath, m, "osc", d.CustomOsc ? "no" : "yes", "CustomOsc");
+
+        // 1.1.8：窗口边框与改版 OSC 绑定。改版 OSC 自带右上角那排窗口按钮
+        // （置顶图钉 / 最小化 / 最大化 / 关闭），而 osc.lua 只在 border=no 或全屏时才画它们。
+        // 所以：开改版 → border=no（去掉系统标题栏，按钮顶上）；关改版 → border=yes（还原标题栏）。
+        // 反过来也成立：不留这一条，关掉改版会变成「既没有标题栏、也没有那排按钮」，
+        // 用户找不到最小化/关闭入口。原生 OSC 有窗口菜单，但拖动和拉伸全靠边框。
+        PutOrFill(MpvLabel, mpvPath, m, "border", d.CustomOsc ? "no" : "yes", "CustomOsc");
         if (d.CustomOsc)
         {
             // 已开启且文件都在时不制造整文件重写条目；缺文件、刚从原生切回来、

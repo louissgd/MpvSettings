@@ -53,7 +53,9 @@ local user_opts = {
     title = '${media-title}',   -- string compatible with property-expansion
                                 -- to be shown as OSC title
     showtitle = true,		-- show title in OSC
-    showonpause = true,         -- whether to disable the hide timeout on pause
+    showonpause = false,        -- whether to disable the hide timeout on pause
+                                -- 置 true 会在暂停时 visibility_mode('always')，OSC 永久压在画面底部；
+                                -- mpv 原版无此行为，暂停不改变 OSC 可见性，此处保持原版语义。
     timetotal = true,          	-- display total time instead of remaining time?
     timems = false,             -- Display time down to millliseconds by default
     visibility = 'auto',        -- only used at init to set visibility_mode(...)
@@ -169,6 +171,15 @@ local osc_styles = {
     Tooltip = '{\\blur1\\bord0.5\\1c&HFFFFFF&\\3c&H000000&\\fs18\\fn' .. user_opts.font .. '}',
     Title = '{\\blur1\\bord0.5\\1c&HFFFFFF&\\3c&H0\\fs19\\q2\\fn' .. user_opts.font .. '}',
     WinCtrl = '{\\blur1\\bord0.5\\1c&HFFFFFF&\\3c&H0\\fs20\\fnmpv-osd-symbols}',
+    -- MyMPC 增量：窗口置顶图钉用系统自带的 Segoe Fluent Icons（C:\Windows\Fonts\SegoeIcons.ttf），
+    -- libass 走 directwrite 字体后端，系统装了就能直接出字，不用再拿 \p 画矢量。
+    -- E840 = 空心斜置图钉（未置顶）/ E842 = 实心斜置图钉（已置顶），两个字形一眼能分。
+    -- 字号比 WinCtrl 的 20 大一号：图钉是单线轮廓，20 号在 150% 缩放的屏上笔画只有 1px、
+    -- 和旁边实心块的 – □ ✕ 比显得虚；24 号笔画粗细才和它们咬得上（实测对比过 20/22/24）。
+    WinCtrlPin = '{\\blur1\\bord0.5\\1c&HFFFFFF&\\3c&H0\\fs24\\fnSegoe Fluent Icons}',
+    -- MyMPC 增量：窗口按钮底纹（box 元素的填充色，透明度靠 layout.alpha[1] 动态改）
+    WinCtrlBg = '{\\blur0\\bord0\\shad0\\1c&HFFFFFF&}',
+    WinCtrlBgRed = '{\\blur0\\bord0\\shad0\\1c&H1C2BC4&}',
     elementDown = '{\\1c&H999999&}',
     elementHighlight = '{\\blur1\\bord1\\1c&HFFC033&}',
 }
@@ -217,7 +228,8 @@ local thumbfast = {
     available = false
 }
 
-local window_control_box_width = 138
+-- MyMPC 增量：右上角多一个「窗口置顶」图钉（4 个按钮 × 46 = 184）。上游是 3 个按钮 138。
+local window_control_box_width = 184
 local tick_delay = 0.03
 
 local is_december = os.date("*t").month == 12
@@ -267,6 +279,7 @@ function build_keyboard_controls()
     local mapping = {}
     if window_controls_enabled() then
         table.insert(mapping, {
+            'win_ontop',
             'minimize',
             'maximize',
             'close'
@@ -1067,6 +1080,16 @@ function get_chapter(possec)
     end
 end
 
+-- MyMPC 增量：HDR 输出下的透明度量程。
+-- OSD 是在目标色彩空间里合成的；HDR 直通时目标 gamma = PQ，而 PQ 编码接近对数，
+-- 同一个 alpha 掉的是**亮度**不是编码值：PQ 里 40% 的混合等于十几倍亮度落差，
+-- 所以 0x99 在 HDR 屏上看着是接近 70%+ 的黑条，不是 40%。
+-- 换算只是起点（PQ 混色 code_out = (1-a)*code_bg，等亮度比算出 a≈10%），
+-- 最终按眼睛定：0xE5(10%) 偏淡、0xD9(15%) 略淡、0xCC(20%) 通过，取 20%。
+-- SDR 分支仍用 0x99 = 40%（原设计值）。推导与实测见改动记录第 9 节。
+local hdr_top_alpha = 0xD1
+local out_is_hdr = false
+
 function render_elements(master_ass)
     -- when the slider is dragged or hovered and we have a target chapter name
     -- then we use it instead of the normal title. we calculate it before the
@@ -1083,6 +1106,38 @@ function render_elements(master_ass)
                     state.forced_title = string.format(user_opts.chapter_fmt, ch.title)
                 end
             end
+        end
+    end
+
+    -- MyMPC 增量：窗口按钮条带的黑色渐变底（只铺右侧 184px 这一条，不是整条顶栏）。
+    -- 从上往下渐隐到透明，和底部控制条那层黑色渐变呼应，让按钮在亮画面上也看得清。
+    -- 画法照抄 seekbarbg 这类 box 元素：\an5 + pos 给**中心点** + \p1 画 rect(0,0,w,h)，
+    -- libass 会把绘图框按 an5 居中到 pos。这样和 OSC 自己的元素同一套坐标系，不会画错地方
+    -- （之前手算 \an9 + 负坐标，整套跑到别处去了）。
+    if window_controls_enabled() then
+        -- 高度保持 32；关键是**顶部不做到纯黑**：a_top = 0x99 约等于 40% 不透明，
+        -- （0x30 = 81%，0x80 = 50%，0x99 = 40%）再往下线性淡到全透明。
+        -- HDR 输出时改用 hdr_top_alpha（见 render_elements 前的说明）。
+        -- 条带 32 条（每条 1px）+ blur 0.5 融合，避免出现横向条纹。
+        local wc_w = 184
+        local top_h = 32
+        local bands = 32
+        local band_h = top_h / bands
+        local a_top = out_is_hdr and hdr_top_alpha or 0x99
+        local cx = osc_param.playresx - wc_w / 2
+        for i = 0, bands - 1 do
+            local t = (i + 0.5) / bands
+            local a = math.floor(a_top + (0xFF - a_top) * t + 0.5)
+            if state.animation then
+                a = mult_alpha(a, state.animation)
+            end
+            master_ass:new_event()
+            master_ass:append(string.format(
+                '{\\an5\\pos(%.1f,%.1f)\\bord0\\shad0\\blur0.5\\1c&H000000&\\1a&H%02X&\\p1}',
+                cx, (i + 0.5) * band_h, a))
+            master_ass:draw_start()
+            master_ass:rect_cw(0, 0, wc_w, band_h + 0.4)
+            master_ass:draw_stop()
         end
     end
 
@@ -1116,6 +1171,29 @@ function render_elements(master_ass)
         end
         
         local elem_ass = assdraw.ass_new()
+
+        -- MyMPC 增量：窗口按钮底纹交给独立的 box 元素（wc_bg_*）去画，
+        -- 这里只更新它的透明度：hover 时 255 → bg_alpha，移开时回 255。
+        -- 注意用 bg_target（元素引用）而不是名字查表：prepare_elements 之后
+        -- elements 已经是数组，按名字索引一律拿到 nil。
+        -- 用 box 是因为它由 osc 按 geometry 自己绘制，和按钮同一个坐标系，
+        -- 不会像手写 \pos 事件那样被 an/缩放换算带偏。
+        if element.layout.bg_target then
+            local btn = element.layout.bg_target
+            local target = (btn and mouse_hit(btn)) and element.layout.bg_alpha or 255
+            local cur = element.layout.alpha[1]
+            if cur ~= target then
+                local step = 42
+                if cur < target then
+                    cur = math.min(target, cur + step)
+                else
+                    cur = math.max(target, cur - step)
+                end
+                element.layout.alpha[1] = cur
+                request_tick()
+            end
+        end
+
         elem_ass:merge(style_ass)
         
         if not (element.type == 'button') then
@@ -1715,21 +1793,45 @@ function window_controls()
              get_hitbox_coords(controlbox_left, wc_geo.y, wc_geo.an,
                                controlbox_w, wc_geo.h))
 
+    -- MyMPC 增量：顶栏也要能唤出 OSC。
+    -- 1.1.6 把 showhide 收窄到「底部 180」，右上角这排按钮就永远唤不出 OSC，
+    -- 鼠标划过去画面没反应、按钮也点不到（只有底部滑一下把 OSC 叫出来才看得见）。
+    -- 上游本来就有独立的 'showhide_wc' 段（见文件末尾 set_key_bindings('showhide_wc')），
+    -- 只是没给区域，这里补一条铺满整宽的顶栏（0..32px），底部 180 的老行为不动。
+    add_area('showhide_wc', wc_geo.x, 0, wc_geo.w, wc_geo.y)
+
     local lo
 
     local button_y = wc_geo.y - (wc_geo.h / 2)
+    -- MyMPC 增量：4 个按钮等距 46 无缝铺满 184 宽的控制区（最左是置顶图钉，
+    -- 右边沿用上游的最小化/最大化/关闭）。宽 46 = 间距 46，hover 底纹才能连成一条。
+    local pin_geo =
+        {x = controlbox_left + 23, y = button_y, an = 5, w = 46, h = wc_geo.h}
     local first_geo =
-        {x = controlbox_left + 27, y = button_y, an = 5, w = 40, h = wc_geo.h}
+        {x = controlbox_left + 69, y = button_y, an = 5, w = 46, h = wc_geo.h}
     local second_geo =
-        {x = controlbox_left + 69, y = button_y, an = 5, w = 40, h = wc_geo.h}
+        {x = controlbox_left + 115, y = button_y, an = 5, w = 46, h = wc_geo.h}
     local third_geo =
-        {x = controlbox_left + 115, y = button_y, an = 5, w = 40, h = wc_geo.h}
+        {x = controlbox_left + 161, y = button_y, an = 5, w = 46, h = wc_geo.h}
 
     -- Window control buttons use symbols in the custom mpv osd font
     -- because the official unicode codepoints are sufficiently
     -- exotic that a system might lack an installed font with them,
     -- and libass will complain that they are not present in the
     -- default font, even if another font with them is available.
+
+    -- MyMPC 增量：窗口置顶（空心图钉 = 未置顶，实心图钉 = 已置顶）。
+    -- 只切运行时的 ontop 属性，不写配置；图标由 observe_property('ontop') 触发重画。
+    ne = new_element('win_ontop', 'button')
+    ne.content = function ()
+        return mp.get_property_native('ontop') and '\238\161\130' or '\238\161\128'
+    end
+    ne.eventresponder['mbtn_left_up'] =
+        function () mp.commandv('cycle', 'ontop') end
+    lo = add_layout('win_ontop')
+    lo.geometry = pin_geo
+    lo.style = osc_styles.WinCtrlPin
+    lo.alpha[3] = 0
 
     -- Close: ??
     ne = new_element('close', 'button')
@@ -1770,6 +1872,33 @@ function window_controls()
     lo.geometry = second_geo
     lo.style = osc_styles.WinCtrl
     lo.alpha[3] = 0
+
+    -- MyMPC 增量：每个按钮配一个 box 元素当底纹。
+    -- 用 box 而不是手写 \pos 事件：box 由 osc 按 geometry 自己绘制（和 seekbarbg 同一套），
+    -- 与按钮完全同一个坐标系，不会因为 an/缩放换算被画到别处去（上一版手画就跑到 OSC 底栏了）。
+    -- 颜色写死在样式里，透明度每帧由 render_elements 改 layout.alpha[1]：
+    -- 255 = 全透明（平时），208 ≈ 18% 白（hover 灰底），0 = 不透明（关闭按钮的红）。
+    local function add_wc_bg(name, geo, style, hover_alpha)
+        ne = new_element('wc_bg_' .. name, 'box')
+        lo = add_layout('wc_bg_' .. name)
+        lo.geometry = geo
+        lo.layer = 49          -- 比按钮（默认 50）低一层，文字才压得住底纹
+        lo.style = style
+        lo.alpha[1] = 255      -- 平时完全透明
+        lo.bg_target = elements[name]   -- 直接存按钮元素引用：
+                                        -- prepare_elements 之后 elements 会从
+                                        -- 「名字 map」重建成「整数数组」，那时候
+                                        -- elements['close'] 就取不到了
+        lo.bg_alpha = hover_alpha
+        -- 纯装饰，不参与点击/键导航，否则会和按钮抢命中。
+        -- 注意不能把 enabled 设 false：render_elements 会把 alpha[1] 强制写成 136。
+        elements['wc_bg_' .. name].eventresponder = nil
+    end
+
+    add_wc_bg('win_ontop', pin_geo, osc_styles.WinCtrlBg, 208)
+    add_wc_bg('minimize', first_geo, osc_styles.WinCtrlBg, 208)
+    add_wc_bg('maximize', second_geo, osc_styles.WinCtrlBg, 208)
+    add_wc_bg('close', third_geo, osc_styles.WinCtrlBgRed, 0)
 end
 
 --
@@ -1798,7 +1927,7 @@ layouts = function ()
     -- area for show/hide
     -- MyMPC 2026-12-10：只在鼠标进入底部控制条区域时才触发 OSC 显示，
     -- 不再「鼠标在视频画面任意位置滑动就弹出」。
-    -- 180 = 整个 OSC 面板高度（标题行有播放列表/置顶按钮，也需响应鼠标）。画面中央仍不触发。
+    -- 180 = 整个 OSC 面板高度（标题行有「列表」按钮，也需响应鼠标）。画面中央仍不触发。
     add_area('showhide', get_hitbox_coords(posX, posY, 1, osc_geo.w, 180))
 
     -- fetch values
@@ -1956,14 +2085,8 @@ layouts = function ()
 	lo.alpha[3] = 0
     lo.button.maxchars = geo.w / 12
 
-    -- MyMPC: 标题行右端两个按钮，x 间隔 50（与下方 ⓘ / 全屏一致）
-    -- an=5 中心对齐：与下方 ⓘ / 全屏按钮用同一 x 锚点，避免文字按钮中心右偏
+    -- MyMPC: 标题行右端只留「列表」，占原来「置顶」的槽位（置顶按钮已移除）
     lo = add_layout('pl_show')
-    lo.geometry = {x = osc_geo.w - 87, y = refY - 136, an = 5, w = 40, h = 26}
-    lo.style = osc_styles.TrackLabel
-    lo.visible = (osc_param.playresx >= 600)
-
-    lo = add_layout('tog_ontop')
     lo.geometry = {x = osc_geo.w - 37, y = refY - 136, an = 5, w = 48, h = 26}
     lo.style = osc_styles.TrackLabel
     lo.visible = (osc_param.playresx >= 600)
@@ -2312,21 +2435,6 @@ function osc_init()
     ne.tooltipF = function () return '播放列表' end
     ne.eventresponder['mbtn_left_up'] =
         function () mp.commandv('script-message-to', 'MyMPC_playlist', 'playlist') end
-
-    -- MyMPC: 播放器窗口置顶。单击 cycle ontop，文字随状态切换。
-    ne = new_element('tog_ontop', 'button')
-    ne.content = function ()
-        if mp.get_property_native('ontop') then return '已置顶' end
-        return '置顶'
-    end
-    ne.visible = (osc_param.playresx >= 600)
-    ne.tooltip_style = osc_styles.Tooltip
-    ne.tooltipF = function ()
-        if mp.get_property_native('ontop') then return '取消窗口置顶' end
-        return '播放器窗口置顶'
-    end
-    ne.eventresponder['mbtn_left_up'] =
-        function () mp.commandv('cycle', 'ontop') end
 
     -- title
     ne = new_element('title', 'button')
@@ -2758,7 +2866,11 @@ function render()
     end
 
     -- 轨道面板画在屏幕中央，超出 OSC 自己的 input 区域，单独铺满整屏
+    -- 注意 showhide 也要一起铺满：mouse_move 只挂在 showhide 段上，
+    -- 1.1.6 把 showhide 收窄到画面底部 180 后，面板上方的鼠标根本到不了 process_event，
+    -- hover 恒为 0，点哪都被当成点空白（面板变成只能看不能用）。
     if state.track_picker then
+        set_virt_mouse_area(0, 0, osc_param.playresx, osc_param.playresy, 'showhide')
         set_virt_mouse_area(0, 0, osc_param.playresx, osc_param.playresy, 'input')
         mouse_over_osc = true
     end
@@ -2844,6 +2956,10 @@ function process_event(source, what)
         local p = state.track_picker
         local geo = p.geo
         if source == 'mouse_move' then
+            -- mouse_in_window 只在上面的普通分支里置位，面板分支提前 return 了，
+            -- 一旦收到过 mouse_leave（鼠标离开底部 180 区域就会发），
+            -- get_virt_mouse_pos() 会一直返回 -1,-1，hover 永远算不出来。
+            state.mouse_in_window = true
             if geo then
                 local mx, my = get_virt_mouse_pos()
                 p.hover = 0
@@ -3113,6 +3229,16 @@ mp.observe_property("chapter-list", "native", function(_, list)
     request_init()
 end)
 
+-- 顶栏底纹浓度跟输出色彩空间走：HDR 直通（gamma=pq/hlg）时用 hdr_top_alpha，
+-- 其余（SDR / vo=gpu 拿不到该属性）保持 0x99。播放中切 HDR 也会即时重绘。
+mp.observe_property('video-out-params', 'native', function(_, v)
+    local hdr = type(v) == 'table' and (v.gamma == 'pq' or v.gamma == 'hlg')
+    if hdr ~= out_is_hdr then
+        out_is_hdr = hdr
+        request_tick()
+    end
+end)
+
 mp.register_script_message('osc-message', show_message)
 mp.register_script_message('osc-chapterlist', function(dur)
     show_message(get_chapterlist(), dur)
@@ -3142,6 +3268,13 @@ mp.observe_property('mute', 'bool',
 mp.observe_property('border', 'bool',
     function(name, val)
         state.border = val
+        request_init_resize()
+    end
+)
+-- MyMPC 增量：置顶状态变了就重建元素，图钉在空心/实心之间切换（和 maximize 换图标同一套路）。
+mp.observe_property('ontop', 'bool',
+    function(name, val)
+        state.ontop = val
         request_init_resize()
     end
 )
