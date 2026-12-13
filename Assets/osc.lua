@@ -232,6 +232,62 @@ local thumbfast = {
 local window_control_box_width = 184
 local tick_delay = 0.03
 
+-- MyMPC local: restore the Windows title bar only while mpv is idle.
+-- Do not write config; this follows the border value captured at script load.
+local idle_titlebar_configured_border = mp.get_property_native('border')
+local idle_titlebar_applied_border = idle_titlebar_configured_border
+local function apply_idle_titlebar_border()
+    local idle = mp.get_property_native('idle-active') == true
+    local want = idle and true or idle_titlebar_configured_border
+    if idle_titlebar_applied_border ~= want then
+        idle_titlebar_applied_border = want
+        mp.set_property_native('border', want)
+    end
+end
+apply_idle_titlebar_border()
+
+-- MyMPC local: playback mode button (single / all / shuffle / sequential).
+-- Runtime properties only; never writes config. Sequential uses idle=once so the
+-- player closes when the list ends; the other three loop forever and stay open.
+local loop_mode_names = { '单曲', '循环', '随机', '顺序' }
+local loop_mode_tips = {
+    '单曲循环：重复当前文件，不关闭播放器',
+    '列表循环：整列表循环，不关闭播放器',
+    '随机播放：随机顺序循环，不关闭播放器',
+    '顺序播放：列表播完后关闭播放器',
+}
+local function detect_loop_mode()
+    if mp.get_property('shuffle', 'no') == 'yes' then return 3 end
+    if mp.get_property('loop-playlist', 'no') == 'inf' then return 2 end
+    if mp.get_property('loop-file', 'no') == 'inf' then return 1 end
+    return 4
+end
+local loop_mode_idx = detect_loop_mode()
+local function apply_loop_mode()
+    local m = loop_mode_idx
+    if m == 1 then
+        mp.set_property('loop-file', 'inf')
+        mp.set_property('loop-playlist', 'no')
+        mp.set_property('shuffle', 'no')
+        mp.set_property('idle', 'yes')
+    elseif m == 2 then
+        mp.set_property('loop-file', 'no')
+        mp.set_property('loop-playlist', 'inf')
+        mp.set_property('shuffle', 'no')
+        mp.set_property('idle', 'yes')
+    elseif m == 3 then
+        mp.set_property('loop-file', 'no')
+        mp.set_property('loop-playlist', 'inf')
+        mp.set_property('shuffle', 'yes')
+        mp.set_property('idle', 'yes')
+    else
+        mp.set_property('loop-file', 'no')
+        mp.set_property('loop-playlist', 'no')
+        mp.set_property('shuffle', 'no')
+        mp.set_property('idle', 'once')
+    end
+end
+
 local is_december = os.date("*t").month == 12
 
 --- Automatically disable OSC
@@ -2085,6 +2141,12 @@ layouts = function ()
 	lo.alpha[3] = 0
     lo.button.maxchars = geo.w / 12
 
+    -- MyMPC: 循环模式按钮（「列表」左边）。
+    lo = add_layout('loop_mode')
+    lo.geometry = {x = osc_geo.w - 91, y = refY - 136, an = 5, w = 48, h = 26}
+    lo.style = osc_styles.TrackLabel
+    lo.visible = (osc_param.playresx >= 600)
+
     -- MyMPC: 标题行右端只留「列表」，占原来「置顶」的槽位（置顶按钮已移除）
     lo = add_layout('pl_show')
     lo.geometry = {x = osc_geo.w - 37, y = refY - 136, an = 5, w = 48, h = 26}
@@ -2426,6 +2488,18 @@ function osc_init()
     ne.tooltipF = function () return '媒体属性' end
     ne.eventresponder['mbtn_left_up'] =
         function () mp.commandv('script-message', 'open-mediainfo') end
+
+    -- MyMPC: 循环模式（标题行「列表」左边）。点一下按 单曲→循环→随机→顺序 切换。
+    ne = new_element('loop_mode', 'button')
+    ne.content = function () return loop_mode_names[loop_mode_idx] end
+    ne.visible = (osc_param.playresx >= 600)
+    ne.tooltip_style = osc_styles.Tooltip
+    ne.tooltipF = function () return loop_mode_tips[loop_mode_idx] end
+    ne.eventresponder['mbtn_left_up'] = function ()
+        loop_mode_idx = loop_mode_idx % 4 + 1
+        apply_loop_mode()
+        request_tick()
+    end
 
     -- MyMPC: 播放列表（标题行右端）。与右键菜单同源，走 MyMPC_playlist.lua 的 input.select 浮层。
     ne = new_element('pl_show', 'button')
@@ -3306,6 +3380,7 @@ mp.observe_property('window-maximized', 'bool',
 mp.observe_property('idle-active', 'bool',
     function(name, val)
         state.idle = val
+        apply_idle_titlebar_border()
         request_tick()
     end
 )

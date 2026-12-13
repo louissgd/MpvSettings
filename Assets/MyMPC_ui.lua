@@ -59,7 +59,24 @@ options.read_options(o, "MyMPC")
 local PURPLE = [[\c&HFF9AB5&]]   -- #B59AFF 的 BGR 写法
 local WHITE  = [[\c&HFFFFFF&]]
 local GREY   = [[\c&H909090&]]
-local BARBG  = [[\c&H303040&]]
+local BARBG  = [[\c&H383030&]]   -- #303038 的 BGR 写法（中性灰蓝，不用偏红的旧值）
+
+-- 文字一律无描边无阴影：黑底白字最清晰（2026-12-13 用户要求，对齐右键菜单配色）。
+-- mpv 的 ass-events overlay 默认带 outline/shadow，会让小字号发虚。
+-- 配色对齐 mpv.conf 的 OSD：osd-color=#FFF0F7F0 / osd-selected-color=#FFA3F6BE。
+local NOTEXT   = [[\bord0\shad0\blur0]]
+local MENU_FG  = [[\c&HF0F7F0&]]    -- 菜单文字色 #F0F7F0
+local MENU_SEL = [[\c&HBEF6A3&]]    -- 菜单选中色 #A3F6BE
+local DIM1     = [[\c&HB4B4B4&]]
+local DIM2     = [[\c&H8A8A8A&]]
+local DIM3     = [[\c&H5E5E5E&]]
+local ONBG     = [[\c&HF0F7F0&]]    -- 选中按钮底（白底黑字）
+local OFFBG    = [[\c&H342C2C&]]    -- 未选中按钮底 #2C2C34
+local PHBG     = [[\c&H241E1E&]]    -- 无封面占位块底 #1E1E24
+local PHFG     = [[\c&H5E5656&]]    -- 占位块里的音符 #56565E
+
+-- 前置声明：① 的紧凑窗判定要问「音乐页是否该激活」，实现写在 ①e 段
+local music_should
 
 local ov, timer, no_art
 
@@ -127,6 +144,57 @@ local function wrap2(s, fs, maxw)
     return lines
 end
 
+-- 单行截断：按显示宽度砍到 maxw 内，末尾加省略号（列表长文件名用，避免溢出右侧边界）
+local function fit1(s, fs, maxw)
+    if str_w(s, fs) <= maxw then return s end
+    local out, w = {}, 0
+    local ELL = "…"
+    local ell_w = str_w(ELL, fs)
+    for ch in utf_chars(s) do
+        local cw = char_w(ch, fs)
+        if w + cw + ell_w > maxw then break end
+        out[#out + 1] = ch
+        w = w + cw
+    end
+    return table.concat(out) .. ELL
+end
+
+-- 折行（不限 2 行）：优先在空格处断，单个词本身超宽时按字符切。
+-- maxlines 行之后截断并在末行加省略号。歌词/提示文字用——超长要换行而不是截断。
+local function wrapN(s, fs, maxw, maxlines)
+    local lines, cur, w = {}, {}, 0
+    local SPACE = char_w(" ", fs)
+    local function pushline()
+        if #cur > 0 then
+            lines[#lines + 1] = (table.concat(cur):gsub("%s+$", ""))
+            cur, w = {}, 0
+        end
+    end
+    for tok in (s .. " "):gmatch("([^ ]+) *") do
+        local tw = str_w(tok, fs)
+        if w + tw > maxw and #cur > 0 then pushline() end
+        if tw > maxw then
+            for ch in utf_chars(tok) do
+                local cw = char_w(ch, fs)
+                if w + cw > maxw and #cur > 0 then pushline() end
+                cur[#cur + 1] = ch
+                w = w + cw
+            end
+        else
+            cur[#cur + 1] = tok
+            w = w + tw
+        end
+        cur[#cur + 1] = " "
+        w = w + SPACE
+    end
+    pushline()
+    if maxlines and #lines > maxlines then
+        for i = #lines, maxlines + 1, -1 do lines[i] = nil end
+        lines[maxlines] = fit1((lines[maxlines] or "") .. "…", fs, maxw)
+    end
+    return lines
+end
+
 local function redraw()
     if not no_art or not ov then return end
     local dim = mp.get_property_native("osd-dimensions") or {}
@@ -154,13 +222,13 @@ local function redraw()
 
     local a = {}
     -- ① 当前时间
-    a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f\b1%s}%s]], x0, H * 0.045, F_TIME, WHITE, fmt(pos))
+    a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f\b1%s%s}%s]], x0, H * 0.045, F_TIME, NOTEXT, WHITE, fmt(pos))
     -- ② 总时长 + 曲序
-    a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f%s}%s   %s/%s]], x0, H * 0.27, F_META, GREY, fmt(dur), idx, cnt)
+    a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f%s%s}%s   %s/%s]], x0, H * 0.27, F_META, NOTEXT, GREY, fmt(dur), idx, cnt)
     -- ③ 歌名（最多 2 行，每行独立 ASS 事件）
     for i, ln in ipairs(wrap2(esc(title), F_TITLE, W * 0.60 - x0 - F_TITLE * 0.8)) do
-        a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f%s}%s]],
-            x0, H * 0.40 + (i - 1) * line_h, F_TITLE, WHITE, ln)
+        a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f%s%s}%s]],
+            x0, H * 0.40 + (i - 1) * line_h, F_TITLE, NOTEXT, WHITE, ln)
     end
     -- ④ 进度条（底 + 已播）
     a[#a + 1] = string.format([[{\an7\p1\pos(%.0f,%.0f)%s}m 0 0 l %.0f 0 l %.0f 4 l 0 4{\p0}]], x0, H * 0.85, BARBG, bw, bw)
@@ -173,7 +241,7 @@ local function redraw()
         a[#a + 1] = string.format([[{\an7\p1\pos(%.0f,%.0f)%s}m 0 0 l 6 0 l 6 %d l 0 %d{\p0}]], bx, by, PURPLE, h, h)
     end
     -- ⑥ 格式信息：柱形正下方右对齐（\an9）
-    a[#a + 1] = string.format([[{\an9\pos(%.0f,%.0f)\fs%.0f%s}%s]], W * 0.96, H * 0.62, F_FMT, GREY,
+    a[#a + 1] = string.format([[{\an9\pos(%.0f,%.0f)\fs%.0f%s%s}%s]], W * 0.96, H * 0.62, F_FMT, NOTEXT, GREY,
         string.format("%s  %d Hz  %d ch", codec, sr, ch))
 
     ov.data = table.concat(a, "\n")
@@ -206,7 +274,9 @@ local function decide()
         end
     end
     local aid = mp.get_property("aid")
+    -- 音乐页（①e：有封面 或 有歌词的纯音频）激活时不要紧凑窗，二者只留一个
     no_art = (not has_video) and (aid ~= nil and aid ~= "no")
+        and not (music_should and music_should())
 
     if no_art then
         redraw()
@@ -239,15 +309,782 @@ local function prefer_internal_audio()
     end
 end
 
+-- ============================================================
+-- ①e 音乐页（1300×700：左封面 + 右信息 +「歌词 / 播放列表」双按钮）
+--   · 激活条件：纯音频（有音频轨、无真实视频轨）且（有封面 或 有歌词）。
+--     无封面且无歌词 → 仍走 ① 的 1200x450 紧凑信息窗，二者只留一个。
+--   · 有封面：左侧靠 mpv 视频帧本身（video-zoom / video-pan-x 定位），内容起点 60%。
+--   · 无封面（必然有歌词）：不画左半占位块，内容整体左移到 3.5%，整个窗口显示歌词/列表。
+--   · 内容：标题 / 艺人·专辑 / 格式 / 两个胶囊按钮 / 内容区。
+--     内容区按当前 tab 画歌词（当前行高亮、上下渐隐、超长换行）或播放列表（6 行，可滚可点）。
+--   · 歌词来源：同目录同名 .lrc / .srt 自己解析（VisionMPV 只认 LRC，这里补 SRT），
+--     不用 mpv 的 sub 轨——音乐页期间把 sid 设 no，避免 mpv 在窗口底部再画一遍歌词。
+--   · 文字一律 \bord0\shad0\blur0：黑底白字最清晰，对齐右键菜单 OSD 配色。
+-- ============================================================
+local aov, atimer, art_on = nil, nil, false
+local ART_ZOOM = -0.22   -- log2(600/700)：封面 contain 到 700 高后缩到约 600
+local ART_PAN  = -0.42   -- 封面左边缘留约 42px 空隙（1300 宽实测）
+
+-- 列表鼠标交互（滚轮滚动 / 点击跳转 / hover 淡底），2026-12-13 新增
+-- 关键约束（input.c MP_KEY_DEPENDS_ON_MOUSE_POS 只含点击与鼠标移动）：
+--   wheel 不受 mouse_area 约束，分区一旦启用就全局抢走滚轮。所以这里不常驻启用，
+--   改由 art_sec_update() 在「鼠标位于交互矩形内」时才 enable，离开即 disable，
+--   这样 OSC 底栏的滚轮（音量/进度）不会被抢。
+local ART_SECTION = "mympc-artlist"
+local ART_ROWS = 6
+-- 尾部空行数：列表末尾补几行空白，让「最后一项」也能滚到中部（第 3 行）。
+-- 原因：第 5~6 行（y≈482~568）落在 OSC 底栏 180 区域内，OSC 的 input 段会抢走点击。
+local ART_TAIL = 3
+-- 紧凑页（无封面 1200x450）歌词三行模式：上一句 / 当前句（居中高亮）/ 下一句。
+-- 值 = 当前句上下各补几句；设 0 = 回到单行模式。OSC 底栏会压住下方歌词，鼠标移开即隐藏，不管。
+local ART_COMPACT_NEXT = 1
+local art_scroll = nil      -- nil = 跟随当前播放项；数字 = 用户滚动后的首行（0-based）
+local art_first = 0         -- 本次重绘实际采用的首行（0-based）
+local art_rect = nil        -- 可交互矩形（按钮 + 列表），mouse_area 与启用判定共用
+local art_btn = {}          -- 按钮命中区 {tab, x0, y0, x1, y1}
+local art_hit = {}          -- 列表行命中区 {index, x0, y0, x1, y1}
+local art_sec_on = false
+local art_tab = nil         -- nil = 跟随默认（有歌词→歌词，否则→列表）；"lyric"/"list" = 用户手动选
+local art_has_cover = false
+local art_sid_saved = nil   -- 音乐页期间关掉的 sid，退出时原样恢复
+local art_sub_margin_saved = nil  -- 兜底模式下临时推到窗口外的 sub-margin-y
+local HOVERBG = [[\c&H443838&]]   -- hover 淡底 #383844
+
+-- ============================================================
+-- 歌词加载：同目录同名 .lrc / .srt
+-- ============================================================
+local lyric = nil           -- {lines = {{t = 秒, s = 文本}, ...}, src = 路径}
+local lyric_path = nil      -- 已探测过的媒体路径，避免每 0.15s 重复读盘
+
+local function utf8_ok(s)
+    local i, n = 1, #s
+    while i <= n do
+        local b = s:byte(i)
+        if b < 0x80 then i = i + 1
+        elseif b >= 0xC2 and b <= 0xDF then
+            if i + 1 > n then return false end
+            local b2 = s:byte(i + 1)
+            if b2 < 0x80 or b2 > 0xBF then return false end
+            i = i + 2
+        elseif b >= 0xE0 and b <= 0xEF then
+            if i + 2 > n then return false end
+            local b2, b3 = s:byte(i + 1), s:byte(i + 2)
+            if b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF then return false end
+            i = i + 3
+        elseif b >= 0xF0 and b <= 0xF4 then
+            if i + 3 > n then return false end
+            for k = 1, 3 do
+                local bk = s:byte(i + k)
+                if bk < 0x80 or bk > 0xBF then return false end
+            end
+            i = i + 4
+        else
+            return false
+        end
+    end
+    return true
+end
+
+-- 读文本：UTF-8（可带 BOM）直接用；否则按 GB18030 交给 PowerShell 解码
+-- （本机 mpv.conf 已配 sub-codepage=gb18030，说明中文歌词确实有 GBK 的）。
+local function read_text(path)
+    local fh = io.open(path, "rb")
+    if not fh then return nil end
+    local data = fh:read("*a")
+    fh:close()
+    if data:sub(1, 3) == "\239\187\191" then data = data:sub(4) end
+    if utf8_ok(data) then return data end
+    local r = utils.subprocess({
+        args = { "powershell", "-NoProfile", "-Command",
+                 "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+                 .. "Get-Content -Raw -Encoding GB18030 -LiteralPath '"
+                 .. path:gsub("'", "''") .. "'" },
+        capture_stdout = true,
+        capture_stderr = false,
+    })
+    if r and r.stdout and r.stdout ~= "" then return r.stdout end
+    return data
+end
+
+-- LRC：[mm:ss.xx]文本，一行可以有多个时间标签；[ti:]/[ar:] 之类元数据行无时间标签直接跳过
+local function parse_lrc(text)
+    local out = {}
+    for line in (text .. "\n"):gmatch("([^\n]*)\n?") do
+        local body = line:gsub("\r", "")
+        local times, pos = {}, 1
+        while true do
+            -- 坑：LuaJIT 里「捕获组 + ? 可选量词」后面再接 %] 会整体匹配失败
+            -- （实测 %[(%d+):(%d+)([%.:,]%d+)%] 能匹配，加个 ? 就返回 nil）。
+            -- 所以拆成「带小数」「不带小数」两次 find，不用可选组。
+            local s, e, mm, ss, frac = body:find("%[(%d+):(%d+)([%.:,]%d+)%]", pos)
+            if not s then
+                s, e, mm, ss = body:find("%[(%d+):(%d+)%]", pos)
+                frac = nil
+            end
+            if not s then break end
+            local f = 0
+            if frac and frac ~= "" then f = tonumber((frac:gsub("[%.:,]", "0."))) or 0 end
+            times[#times + 1] = tonumber(mm) * 60 + tonumber(ss) + f
+            pos = e + 1
+        end
+        if #times > 0 then
+            local txt = body:gsub("%[%d+:%d+[^%]]*%]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+            for _, t in ipairs(times) do out[#out + 1] = { t = t, s = txt } end
+        end
+    end
+    table.sort(out, function(a, b) return a.t < b.t end)
+    return out
+end
+
+-- SRT：序号 / 时间轴 / 多行文本，空行分段。VisionMPV 的歌词页不支持 SRT，这里补上。
+local function parse_srt(text)
+    local blocks, cur = {}, {}
+    for line in (text .. "\n"):gmatch("([^\n]*)\n?") do
+        local l = line:gsub("\r", "")
+        if l:match("^%s*$") then
+            if #cur > 0 then blocks[#blocks + 1] = cur; cur = {} end
+        else
+            cur[#cur + 1] = l
+        end
+    end
+    if #cur > 0 then blocks[#blocks + 1] = cur end
+
+    local out = {}
+    for _, b in ipairs(blocks) do
+        local ti = 1
+        if not b[1]:match("%-%->") and b[2] and b[2]:match("%-%->") then ti = 2 end
+        local ln = b[ti]
+        if ln and ln:match("%-%->") then
+            local h, m, s, ms = ln:match("(%d+):(%d+):(%d+)[,%.](%d+)")
+            if h then
+                local t = tonumber(h) * 3600 + tonumber(m) * 60 + tonumber(s)
+                    + (tonumber("0." .. ms) or 0)
+                local body = {}
+                for i = ti + 1, #b do body[#body + 1] = b[i] end
+                local txt = table.concat(body, "  ")
+                txt = txt:gsub("<[^>]->", ""):gsub("^%s+", ""):gsub("%s+$", "")
+                out[#out + 1] = { t = t, s = txt }
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.t < b.t end)
+    return out
+end
+
+-- VTT：WEBVTT 头 + 可选 NOTE/STYLE 块；时间轴可省小时（00:01.000 --> 00:04.000）
+local function parse_vtt(text)
+    local blocks, cur = {}, {}
+    for line in (text .. "\n"):gmatch("([^\n]*)\n?") do
+        local l = line:gsub("\r", "")
+        if l:match("^%s*$") then
+            if #cur > 0 then blocks[#blocks + 1] = cur; cur = {} end
+        else
+            cur[#cur + 1] = l
+        end
+    end
+    if #cur > 0 then blocks[#blocks + 1] = cur end
+
+    local out = {}
+    for _, b in ipairs(blocks) do
+        local ti = nil
+        for i = 1, math.min(#b, 3) do
+            if b[i]:match("%-%->") then ti = i; break end
+        end
+        if ti then
+            local ln = b[ti]
+            local h, m, s, ms = ln:match("(%d+):(%d+):(%d+)[%.](%d+)")
+            if not h then
+                h, m, s, ms = "0", ln:match("(%d+):(%d+)[%.](%d+)")
+            end
+            if s then
+                local t = tonumber(h) * 3600 + tonumber(m) * 60 + tonumber(s)
+                    + (tonumber("0." .. ms) or 0)
+                local body = {}
+                for i = ti + 1, #b do body[#body + 1] = b[i] end
+                local txt = table.concat(body, "  ")
+                txt = txt:gsub("<[^>]->", ""):gsub("^%s+", ""):gsub("%s+$", "")
+                out[#out + 1] = { t = t, s = txt }
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.t < b.t end)
+    return out
+end
+
+-- ASS / SSA：只取 Dialogue 行；时间 h:mm:ss.cc（百分之一秒）
+local function parse_ass(text)
+    local out = {}
+    for line in (text .. "\n"):gmatch("([^\n]*)\n?") do
+        local l = line:gsub("\r", "")
+        if l:sub(1, 9):lower() == "dialogue:" then
+            local rest = l:sub(10)
+            -- 格式：Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+            local f = {}
+            local pos = 1
+            for i = 1, 9 do
+                local s, e, field = rest:find("([^,]*),", pos)
+                if not s then break end
+                f[i] = field
+                pos = e + 1
+            end
+            local body = rest:sub(pos)
+            local sh, sm, ss, sc = (f[2] or ""):match("(%d+):(%d+):(%d+)[%.:](%d+)")
+            if sh and body then
+                local t = tonumber(sh) * 3600 + tonumber(sm) * 60 + tonumber(ss)
+                    + (tonumber("0." .. sc) or 0)
+                local txt = body:gsub("{[^}]*}", ""):gsub("\\N", "  "):gsub("\\n", "  ")
+                txt = txt:gsub("^%s+", ""):gsub("%s+$", "")
+                out[#out + 1] = { t = t, s = txt }
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.t < b.t end)
+    return out
+end
+
+local PARSERS = {
+    lrc = parse_lrc,
+    srt = parse_srt,
+    vtt = parse_vtt,
+    ass = parse_ass,
+    ssa = parse_ass,
+}
+
+-- 有没有「mpv 认得、但我们解析不了」的字幕轨（内嵌歌词、位图字幕等）→ 用 sub-text 兜底
+local function has_sub_track()
+    for _, t in ipairs(mp.get_property_native("track-list") or {}) do
+        if t.type == "sub" and t.selected then return true end
+    end
+    return false
+end
+
+local function load_lyric()
+    local path = mp.get_property("path")
+    if not path or path:find("://") then
+        lyric, lyric_path = nil, nil
+        return
+    end
+    if path == lyric_path then return end
+    lyric_path, lyric = path, nil
+    local dir, name = utils.split_path(path)
+    local base = name:gsub("%.[^%.]+$", "")
+    -- mpv 的 sub-auto-exts 认得 lrc/srt/ass/vtt 等一大票格式当外挂字幕，
+    -- 这里同样全部支持（VisionMPV 只认 LRC，SRT 都不支持）。
+    for _, ext in ipairs({ "lrc", "srt", "vtt", "ass", "ssa" }) do
+        local f = dir .. base .. "." .. ext
+        local fh = io.open(f, "rb")
+        if fh then
+            fh:close()
+            local text = read_text(f)
+            local fn = PARSERS[ext]
+            if text and fn then
+                local lines = fn(text)
+                if lines and #lines > 0 then
+                    lyric = { lines = lines, src = f, fallback = false }
+                    return
+                end
+            end
+        end
+    end
+    -- 同目录没有可解析的歌词文件，但 mpv 挂上了字幕轨（内嵌歌词等）→ 用 sub-text 兜底，
+    -- 这种情况下不能关 sid，否则 sub-text 读不到内容。
+    if has_sub_track() then
+        lyric = { lines = {}, src = nil, fallback = true }
+    end
+end
+
+local function scan_tracks()
+    local has_cover, has_real_video, has_audio = false, false, false
+    for _, t in ipairs(mp.get_property_native("track-list") or {}) do
+        if t.type == "video" then
+            -- 真实视频轨：哪怕残留未选中的封面轨也必须排除，否则会误激活音乐页
+            if t.image or t.albumart then has_cover = true else has_real_video = true end
+        elseif t.type == "audio" then
+            has_audio = true
+        end
+    end
+    return has_cover, has_real_video, has_audio
+end
+
+-- 音乐页激活条件：纯音频 +（有封面 或 有歌词）
+music_should = function()
+    if not o.no_art_ui then return false end
+    local has_cover, has_real_video, has_audio = scan_tracks()
+    if has_real_video or not has_audio then return false end
+    return has_cover or (lyric ~= nil and (lyric.fallback or #lyric.lines > 0))
+end
+local art_should = music_should   -- file-loaded 里还有一处旧引用
+
+-- 封面定位：开=居中基准 + pan 左移到「左边留一点空隙」；关=还原默认。
+-- 不用 align-x=-1 贴死：那样 pan 被覆盖、封面贴窗口左边缘没有空隙。
+local function art_position(on)
+    mp.set_property("video-align-x", "0")
+    mp.set_property("video-align-y", "0")
+    mp.set_property_number("video-zoom", on and ART_ZOOM or 0)
+    mp.set_property_number("video-pan-x", on and ART_PAN or 0)
+end
+
+-- 歌词区：当前行白色大字居中，上下各 3 行按距离渐暗。
+-- 超长歌词按可用宽度换行（不截断）：每句先折成 1~3 行的小块，
+-- 当前块居中，上方块向上堆、下方块向下堆，超出上下边界就不再画。
+-- compact = 无封面的 1200x450 紧凑页：只显示当前句（单行模式），歌词区压在 OSC 底栏上方。
+local function draw_lyric(a, W, H, RX, RW, compact, ytop)
+    -- 有封面（1300x700）：按钮底在 0.399H，OSC 底栏自动隐藏，歌词区可用到 0.855H。
+    -- 无封面（1200x450）：OSC 底栏占底部约 180px 且不会自动让位，内容必须压在 ~0.59H 以内。
+    local y_top = ytop or (compact and (H * 0.430) or (H * 0.425))
+    local y_bot = compact and (H * 0.920) or (H * 0.855)
+    -- 字号按窗口高度取比例，与歌词格式（LRC/SRT/VTT/ASS）无关——所有格式同一套字号。
+    -- 参照 ASS 原生设计：PlayResY=720 / Fontsize=52 ≈ 7.2% 窗口高。
+    -- 有封面：当前行 5.2%（1300x700 约 36px）、其余行 3.4%（约 24px）。
+    -- 无封面紧凑页：只画当前句，取 6.6%（1200x450 约 30px），最多折 2 行。
+    local F_CUR = compact and (H * 0.100) or (H * 0.052)
+    local F_OTH = compact and (H * 0.058) or (H * 0.034)
+    local LH, GAP = 1.30, 0.45          -- 行高倍数 / 块间距（相对字号）
+    local area_h = y_bot - y_top
+    -- 折行上限按可用高度动态算，避免字号放大后当前块溢出到按钮区
+    local function maxlines_for(fs, cap)
+        local n = math.floor(area_h / (fs * LH))
+        if n < 1 then n = 1 end
+        if n > cap then n = cap end
+        return n
+    end
+
+    local function emit(lines, y, fs, bold, col)
+        local lh = fs * LH
+        for i, s in ipairs(lines) do
+            a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f%s%s%s}%s]],
+                RX, y + (i - 1) * lh, fs, bold, NOTEXT, col, s)
+        end
+        return #lines * lh
+    end
+
+    -- 兜底：同目录没有可解析的歌词文件，但 mpv 挂着字幕轨（内嵌歌词等）
+    if lyric and lyric.fallback then
+        local txt = mp.get_property("sub-text") or ""
+        if txt ~= "" then
+            local lines = wrapN(esc((txt:gsub("\n", "  "))), F_CUR, RW, maxlines_for(F_CUR, 3))
+            local total = #lines * F_CUR * LH
+            emit(lines, (y_top + y_bot) / 2 - total / 2, F_CUR, [[\b1]], MENU_FG)
+        end
+        return
+    end
+
+    if not lyric or #lyric.lines == 0 then
+        local F1, F2 = compact and (H * 0.052) or (H * 0.042),
+                        compact and (H * 0.034) or (H * 0.028)
+        local y = compact and (y_top + H * 0.012) or (y_top + H * 0.055)
+        y = y + emit(wrapN("♪  这首歌曲没有歌词", F1, RW, 2), y, F1, [[\b1]], DIM1)
+        y = y + (compact and (H * 0.016) or (H * 0.024))
+        emit(wrapN("把同名 .lrc / .srt / .vtt / .ass 歌词放在歌曲旁边就会显示；也可以切换到「播放列表」。",
+            F2, RW, compact and 2 or 4), y, F2, "", DIM2)
+        return
+    end
+
+    local t = mp.get_property_number("time-pos") or 0
+    local cur = 0
+    for i, ln in ipairs(lyric.lines) do
+        if ln.t <= t then cur = i else break end
+    end
+    local pending = false
+    if cur == 0 then cur, pending = 1, true end   -- 还没唱到第一句：第一行占当前行位置但不高亮
+
+    local function block(off, capov, fsov)
+        local ln = lyric.lines[cur + off]
+        if not ln or ln.s == "" then return nil end
+        local col, fs, bold = DIM3, F_OTH, ""
+        if off == 0 then
+            if pending then col, fs, bold = DIM1, F_OTH, ""
+            else col, fs, bold = MENU_FG, F_CUR, [[\b1]] end
+        elseif off == -1 or off == 1 then col = DIM1
+        elseif off == -2 or off == 2 then col = DIM2 end
+        if fsov then fs = fsov end
+        local cap = capov or (compact and 2 or (off == 0 and 3 or 2))
+        local lines = wrapN(esc(ln.s), fs, RW, maxlines_for(fs, cap))
+        if #lines == 0 then return nil end
+        return { lines = lines, fs = fs, bold = bold, col = col,
+                 h = #lines * fs * LH, gap = fs * GAP }
+    end
+
+    local midc = (y_top + y_bot) / 2
+    local b0 = block(0)
+    local y0 = b0 and (midc - b0.h / 2) or midc
+    if b0 and not compact then emit(b0.lines, y0, b0.fs, b0.bold, b0.col) end
+
+    if compact then
+        -- 三行模式：上一句 / 当前句（居中高亮）/ 下一句。
+        -- 三句都只占 1 行：超长时逐级缩小字号（不折行、不截断），
+        -- 缩到下限仍放不下才用省略号——这样高亮行始终在中间，不会因为折行挤掉上下句。
+        -- 歌词绝不截断：先逐级缩小字号争取一行放得下；
+        -- 缩到下限仍放不下就整句换行（wrapN 给足 maxlines，不会出现省略号）。
+        local function one_line(off)
+            local base = block(off, 3)
+            if not base then return nil end
+            local floor = (off == 0) and (H * 0.066) or (H * 0.046)
+            local fs = base.fs
+            local b = base
+            while #b.lines > 1 and fs > floor do
+                fs = math.max(floor, fs * 0.94)
+                b = block(off, 3, fs) or b
+            end
+            return b
+        end
+
+        local c = one_line(0)
+        local cy = c and ((y_top + y_bot) / 2 - c.h / 2) or (y_top + y_bot) / 2
+        if c then emit(c.lines, cy, c.fs, c.bold, c.col) end
+
+        local y = cy
+        for off = -1, -ART_COMPACT_NEXT, -1 do
+            local b = one_line(off)
+            if b then
+                y = y - b.gap - b.h
+                if y < y_top - H * 0.02 then break end
+                emit(b.lines, y, b.fs, b.bold, b.col)
+            end
+        end
+        y = cy + (c and c.h or 0)
+        for off = 1, ART_COMPACT_NEXT do
+            local b = one_line(off)
+            if b then
+                y = y + b.gap
+                if y + b.h > y_bot + H * 0.02 then break end
+                emit(b.lines, y, b.fs, b.bold, b.col)
+                y = y + b.h
+            end
+        end
+        return
+    end
+
+    local y = y0
+    for off = -1, -3, -1 do
+        local b = block(off)
+        if b then
+            y = y - b.gap - b.h
+            if y < y_top - H * 0.02 then break end
+            emit(b.lines, y, b.fs, b.bold, b.col)
+        end
+    end
+
+    y = y0 + (b0 and b0.h or 0)
+    for off = 1, 3 do
+        local b = block(off)
+        if b then
+            y = y + b.gap
+            if y + b.h > y_bot + H * 0.02 then break end
+            emit(b.lines, y, b.fs, b.bold, b.col)
+            y = y + b.h
+        end
+    end
+end
+
+local function art_redraw()
+    if not art_on or not aov then return end
+    local dim = mp.get_property_native("osd-dimensions") or {}
+    local W, H = dim.w or 1300, dim.h or 700
+    if W <= 0 or H <= 0 then return end
+    aov.res_x, aov.res_y = W, H
+
+    -- 有封面（1300x700）：左封面 + 右内容（起点 60%）。
+    -- 无封面（1200x450 紧凑页）：不画左半占位块，内容整体左移、用满窗口宽度；
+    -- 但高度只有 450，OSC 底栏占底部约 180px 且不自动让位，所以所有元素必须压在 ~0.59H 以内。
+    local compact = not art_has_cover
+    local RX = art_has_cover and (W * 0.60) or (W * 0.035)
+    local RW = W - RX - W * 0.03        -- 可用宽度
+    local title  = mp.get_property("media-title") or "(no title)"
+    local artist = mp.get_property("metadata/by-key/artist") or ""
+    local album  = mp.get_property("metadata/by-key/album") or ""
+    local codec  = mp.get_property("audio-codec-name") or "-"
+    local sr     = mp.get_property_number("audio-params/samplerate") or 0
+    local ch     = mp.get_property_number("audio-params/channel-count") or 0
+    local fmt    = string.format("%s   %g kHz   %d ch", codec:upper(), sr / 1000, ch)
+    local pl     = mp.get_property_native("playlist") or {}
+    local pos    = mp.get_property_number("playlist-pos", -1) or -1
+    local has_lyric = (lyric ~= nil and (lyric.fallback or #lyric.lines > 0))
+    local tab = art_tab or (has_lyric and "lyric" or "list")
+
+    local a = {}
+
+    -- ⓪ 无封面时不再画左半占位块：内容左移后整个窗口都用来显示歌词/列表
+
+    -- ① 标题（最多 2 行）。紧凑页允许 2 行不缩字号，下方元素按流式布局自动下移；
+    -- 有封面页保持固定坐标。
+    local F_TITLE = compact and (H * 0.100) or (H * 0.062)
+    local y_title = compact and (H * 0.055) or (H * 0.07)
+    local tlines = wrap2(esc(title), F_TITLE, RW)
+    for i, ln in ipairs(tlines) do
+        a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f\b1%s%s}%s]],
+            RX, y_title + (i - 1) * F_TITLE * 1.2, F_TITLE, NOTEXT, MENU_FG, ln)
+    end
+    -- 紧凑页流式游标：标题占几行，下面的元素就从标题底下接着排
+    local cur_y = y_title + #tlines * F_TITLE * 1.2
+    -- ② 艺人 · 专辑（专辑名常超长，必须按可用宽度截断）
+    local sub = artist
+    if album ~= "" then sub = sub ~= "" and (sub .. "  ·  " .. album) or album end
+    local F_SUB = compact and (H * 0.036) or (H * 0.034)
+    if sub ~= "" then
+        a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f%s%s}%s]],
+            RX, compact and cur_y or (H * 0.22), F_SUB, NOTEXT, DIM1, fit1(esc(sub), F_SUB, RW))
+    end
+    cur_y = cur_y + (compact and (F_SUB * 1.45) or 0)
+    -- ③ 格式标签
+    a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f%s%s}%s]],
+        RX, compact and cur_y or (H * 0.285), compact and (H * 0.028) or (H * 0.026),
+        NOTEXT, DIM2, esc(fmt))
+    cur_y = cur_y + (compact and (H * 0.050) or 0)
+
+    -- ④「歌词 / 播放列表 N」两个胶囊按钮（点击切换，VisionMPV 同款交互）
+    local btn_y = compact and cur_y or (H * 0.345)
+    local btn_h = compact and (H * 0.068) or (H * 0.054)
+    local F_BTN = compact and (H * 0.032) or (H * 0.026)
+    local labels = {
+        { key = "lyric", text = "歌词" },
+        { key = "list",  text = string.format("播放列表 %d", #pl) },
+    }
+    local bx = RX
+    art_btn = {}
+    for _, b in ipairs(labels) do
+        local tw = str_w(b.text, F_BTN) + W * 0.032
+        local on = (tab == b.key)
+        a[#a + 1] = string.format([[{\an7\p1\pos(%.0f,%.0f)%s}m 0 0 l %.0f 0 l %.0f %.0f l 0 %.0f{\p0}]],
+            bx, btn_y, on and ONBG or OFFBG, tw, tw, btn_h, btn_h)
+        a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f\b1%s%s}%s]],
+            bx + W * 0.016, btn_y + btn_h * 0.20, F_BTN, NOTEXT,
+            on and [[\c&H101010&]] or MENU_FG, b.text)
+        art_btn[#art_btn + 1] = { tab = b.key, x0 = bx, y0 = btn_y, x1 = bx + tw, y1 = btn_y + btn_h }
+        bx = bx + tw + W * 0.012
+    end
+
+    -- ⑤ 内容区
+    local rect = { x0 = RX, y0 = btn_y, x1 = bx, y1 = btn_y + btn_h }
+    art_hit = {}
+    local ctop = compact and (btn_y + btn_h + H * 0.022) or nil
+    if tab == "lyric" then
+        draw_lyric(a, W, H, RX, RW, compact, ctop)
+    else
+        local row_h = H * 0.062
+        local y0 = compact and ctop or (H * 0.455)
+        local F_ROW = compact and (H * 0.032) or (H * 0.028)
+        -- 可见行数：紧凑页高度只有 450、底部要让给 OSC 底栏，只放得下 2 行
+        local rows = compact and 2 or ART_ROWS
+        local tail = compact and 1 or ART_TAIL
+        -- 可滚动的最大首行：比「刚好填满 rows 行」再多 tail 行，
+        -- 这样最后一项能滚到中部，避开 OSC 底栏重叠区
+        local maxf = math.max(0, #pl - rows + tail)
+        local first = art_scroll
+        if first == nil then first = (pos >= 0) and pos or 0 end   -- 未手动滚动时跟随当前项
+        first = math.max(0, math.min(maxf, first))
+        art_first = first
+
+        local mp_pos = mp.get_property_native("mouse-pos") or {}
+        local mx, my = mp_pos.x or -1, mp_pos.y or -1
+        local mhover = mp_pos.hover ~= false   -- 移出窗口后 x/y 仍留着旧值，必须看 hover
+        local hx0 = RX - W * 0.008
+        for slot = 1, rows do
+            local index = first + slot
+            local e = pl[index]
+            if not e then break end
+            local y = y0 + (slot - 1) * row_h
+            local name = ""
+            if e.filename then
+                name = e.filename:find("://") and e.filename or select(2, utils.split_path(e.filename))
+            end
+            local cur = (index - 1) == pos
+            local prefix = cur and "▶  " or string.format("%2d  ", index)
+            local name_w = RW - str_w(prefix, F_ROW) - W * 0.01
+            local label = fit1(esc(name), F_ROW, name_w)
+            art_hit[#art_hit + 1] = { index = index, x0 = hx0, y0 = y, x1 = RX + RW, y1 = y + row_h * 0.92 }
+            local hover = (not cur) and mhover and mx >= hx0 and mx <= RX + RW
+                and my >= y and my <= y + row_h * 0.92
+            if cur or hover then
+                a[#a + 1] = string.format([[{\an7\p1\pos(%.0f,%.0f)%s}m 0 0 l %.0f 0 l %.0f %.0f l 0 %.0f{\p0}]],
+                    hx0, y, cur and BARBG or HOVERBG, RW, RW, row_h * 0.92, row_h * 0.92)
+            end
+            if cur then
+                a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f\b1%s%s}%s%s]],
+                    RX, y + row_h * 0.12, F_ROW, NOTEXT, MENU_SEL, prefix, label)
+            else
+                a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f%s%s}%s%s]],
+                    RX, y + row_h * 0.12, F_ROW, NOTEXT, DIM1, prefix, label)
+            end
+        end
+
+        -- 滚动条：只要还能滚（maxf > 0）就画，位置随首行变化
+        if maxf > 0 then
+            local track = rows * row_h - H * 0.02
+            local thumb = math.max(H * 0.04, track * rows / (#pl + tail))
+            local ty = y0 + H * 0.01 + (track - thumb) * (first / maxf)
+            a[#a + 1] = string.format([[{\an7\p1\pos(%.0f,%.0f)%s}m 0 0 l %.0f 0 l %.0f %.0f l 0 %.0f{\p0}]],
+                RX + RW + W * 0.008, ty, DIM2, W * 0.004, W * 0.004, thumb, thumb)
+        end
+        -- 列表 tab 才把列表区并入可交互矩形（歌词 tab 不需要滚轮，避免白占 OSC 的滚轮）
+        rect.y1 = y0 + rows * row_h
+        rect.x0 = math.min(rect.x0, hx0)
+        rect.x1 = math.max(rect.x1, RX + RW)
+    end
+
+    art_rect = rect
+    mp.set_mouse_area(math.floor(rect.x0), math.floor(rect.y0),
+                      math.floor(rect.x1), math.floor(rect.y1), ART_SECTION)
+    aov.data = table.concat(a, "\n")
+    aov:update()
+end
+
+-- 滚轮：每次 2 行，clamp 到 [0, #pl - 6 + ART_TAIL]（含尾部空行，最后一项可滚到中部）
+local function art_wheel(up)
+    if not art_on then return end
+    local pl = mp.get_property_native("playlist") or {}
+    -- 与 art_redraw 的列表 tab 保持同一套 rows/tail（紧凑页只有 2 行可见）
+    local compact = not art_has_cover
+    local rows = compact and 2 or ART_ROWS
+    local tail = compact and 1 or ART_TAIL
+    local maxf = math.max(0, #pl - rows + tail)
+    art_scroll = math.max(0, math.min(maxf, (art_first or 0) + (up and -2 or 2)))
+    art_redraw()
+end
+
+-- 点击：先测两个按钮（切 tab），再测列表行（跳到该首）
+local function art_click()
+    if not art_on then return end
+    local m = mp.get_property_native("mouse-pos") or {}
+    local mx, my = m.x or -1, m.y or -1
+    for _, b in ipairs(art_btn) do
+        if mx >= b.x0 and mx <= b.x1 and my >= b.y0 and my <= b.y1 then
+            art_tab = b.tab
+            art_scroll = nil
+            art_redraw()
+            return
+        end
+    end
+    for _, h in ipairs(art_hit) do
+        if mx >= h.x0 and mx <= h.x1 and my >= h.y0 and my <= h.y1 then
+            mp.commandv("playlist-play-index", tostring(h.index - 1))
+            return
+        end
+    end
+end
+
+-- 分区启用判定：只有鼠标落在交互矩形内才启用，否则 wheel 会全局抢走 OSC 底栏的滚轮
+local function art_sec_update()
+    local want = false
+    if art_on and art_rect then
+        local m = mp.get_property_native("mouse-pos") or {}
+        want = m.hover ~= false and m.x ~= nil and m.y ~= nil
+            and m.x >= art_rect.x0 and m.x <= art_rect.x1
+            and m.y >= art_rect.y0 and m.y <= art_rect.y1
+    end
+    if want then
+        -- 每次都重新 enable，不只在状态翻转时：enable 会把分区插到活动栈顶，
+        -- 而 find_any_bind_for_key 是从栈顶往下找，栈顶那个赢。OSC 底栏一可见就会
+        -- enable 它的 input 段压到我们上面，列表第 6 行正落在底栏 180 区域内。
+        mp.enable_key_bindings(ART_SECTION)
+        if not art_sec_on then
+            -- 鼠标刚从窗口外进来时，mpv 处理那次 mouse_move 的瞬间我们还没 enable，
+            -- mouse_section 会被 OSC 抢走；随后「上一次按下是鼠标键」的点击走独占
+            -- 捕获路径查 mouse_section，点击就落空了。这里补一次 mouse_move 让它重算。
+            mp.commandv("keypress", "MOUSE_MOVE")
+        end
+        art_sec_on = true
+    elseif art_sec_on then
+        mp.disable_key_bindings(ART_SECTION)
+        art_sec_on = false
+    end
+end
+
+mp.set_key_bindings({
+    {"mbtn_left", nil, art_click},
+    {"mbtn_left_dbl", "ignore"},
+    {"wheel_up", function() art_wheel(true) end},
+    {"wheel_down", function() art_wheel(false) end},
+}, ART_SECTION, "force")
+mp.set_mouse_area(0, 0, 0, 0, ART_SECTION)
+mp.observe_property("mouse-pos", "native", function() art_sec_update() end)
+mp.observe_property("playlist-pos", "native", function() art_scroll = nil end)
+
+local function art_stop()
+    -- 无条件还原定位属性，不看 art_on：cover-art profile 的 profile-restore=copy
+    -- 会在退出 profile 时把「命中时保存的值」写回（正是 art 的 zoom/pan），
+    -- 时机晚于 end-file/file-loaded 首判。若这里靠 art_on 标志跳过，视频会被
+    -- 永久缩小左移。实测切视频后 zoom/pan 一直是 -0.22/-0.42 就是这个原因。
+    art_position(false)
+    art_on = false
+    if aov then aov:remove() end
+    if atimer then atimer:kill(); atimer = nil end
+    if art_sec_on then mp.disable_key_bindings(ART_SECTION); art_sec_on = false end
+    mp.set_mouse_area(0, 0, 0, 0, ART_SECTION)
+    if art_sid_saved ~= nil then
+        mp.set_property("sid", art_sid_saved)
+        art_sid_saved = nil
+    end
+    if art_sub_margin_saved ~= nil then
+        mp.set_property_number("sub-margin-y", art_sub_margin_saved)
+        art_sub_margin_saved = nil
+    end
+    art_rect, art_hit, art_btn, art_scroll, art_tab = nil, {}, {}, nil, nil
+end
+
+local function art_decide()
+    load_lyric()
+    local active = music_should()
+    if active then
+        if not aov then
+            local ok, created = pcall(mp.create_osd_overlay, "ass-events")
+            if not ok or not created then
+                msg.warn("[MyMPC/ui] 音乐页 overlay 创建失败，已跳过")
+                return
+            end
+            aov = created
+        end
+        art_has_cover = select(1, scan_tracks())
+        art_on = true
+        art_position(true)
+        -- 歌词自己解析显示，mpv 的 sub 轨就别再在窗口底部画一遍。
+        -- 兜底模式（靠 sub-text）必须保留 sid，否则读不到内容；改为把字幕推到窗口外。
+        if art_sid_saved == nil and art_sub_margin_saved == nil then
+            if lyric and lyric.fallback then
+                art_sub_margin_saved = mp.get_property_number("sub-margin-y") or 34
+                mp.set_property_number("sub-margin-y", 99999)
+            else
+                art_sid_saved = mp.get_property("sid") or "auto"
+                mp.set_property("sid", "no")
+            end
+        end
+        art_redraw()
+        art_sec_update()   -- 鼠标可能早已停在列表区内，observer 不会补发
+        -- 定时器里也要带 art_sec_update：鼠标静止时 mouse-pos observer 不触发，
+        -- 而 OSC 底栏随时可能 enable 它的 input 段压到我们头上，必须周期性重压栈顶。
+        if not atimer then
+            atimer = mp.add_periodic_timer(0.15, function() art_redraw(); art_sec_update() end)
+        end
+    else
+        art_stop()
+    end
+end
+
+-- 封面 image 标志比 file-loaded 晚到（同 RTX 段的坑）：current-tracks 一变就重判
+mp.observe_property("current-tracks", "native", function()
+    mp.add_timeout(0.15, art_decide)
+end)
+-- 窗口尺寸变化时重画（res_x/res_y 跟着 osd-dimensions 走）
+mp.observe_property("osd-dimensions", "native", function() if art_on then art_redraw() end end)
+
 mp.register_event("file-loaded", function()
     prefer_internal_audio()
+    load_lyric()
     decide()
-    mp.add_timeout(0.2, function() prefer_internal_audio(); decide() end)  -- 兜底：属性初始化完成后再判一次
+    art_decide()
+    mp.add_timeout(0.2, function() prefer_internal_audio(); load_lyric(); decide(); art_decide() end)  -- 兜底：属性初始化完成后再判一次
+    -- 再晚一拍兜底：cover-art profile 的 profile-restore=copy 退出时机可能晚于上面两次，
+    -- 它会把 art 的 zoom/pan 写回。非音频/无封面页时强制再还原一次，视频画面才不错位。
+    mp.add_timeout(1.0, function()
+        if not art_should() then art_position(false) end
+    end)
 end)
 mp.register_event("end-file", function()
     no_art = false
     if ov then ov:remove() end
     if timer then timer:kill(); timer = nil end
+    lyric, lyric_path = nil, nil
+    art_stop()
 end)
 
 -- ============================================================
@@ -384,16 +1221,26 @@ if o.keep_window_size then
         if not mp.get_property_native("current-tracks/video") then return end
         local d = mp.get_property_native("osd-dimensions") or {}
         if d.w and d.h and d.w > 0 and d.h > 0 then
-            -- 硬过滤：640x180 是 [no-art] profile 的特征迷你窗，绝不能当成用户尺寸记住。
-            -- 实测多次切集时窗口先变 640x180、current-tracks/video 那一刻还是旧视频
+            -- 硬过滤：1200x450 是 [no-art] profile 的特征尺寸窗，绝不能当成用户尺寸记住。
+            -- 实测多次切集时窗口先变 1200x450、current-tracks/video 那一刻还是旧视频
             -- （非 nil），0.2s 轮询撞上就把它写进 geometry，之后 profile-restore 一直
-            -- 还原成 640x180，窗口卡死。这里直接从源头掐断污染。
+            -- 还原成 1200x450，窗口卡死。这里直接从源头掐断污染。
             if d.w < 320 or d.h < 200 then return end
+            -- 1200x450 是 [no-art] profile 的特征尺寸窗，同样不能当成用户尺寸记住。
+            if math.abs(d.w - 1200) <= 2 and math.abs(d.h - 450) <= 2 then return end
+            -- 1300x700 是 [cover-art] profile 的特征尺寸窗（音乐页），同样不能记。
+            -- 回归教训：漏了这一条，播有封面音频时 1300x700 被当用户尺寸写进 geometry，
+            -- 切到无封面音频后 [no-art] 的 profile-restore=copy 还原成 1300x700，
+            -- 加上 restore() 再拉一次，1200x450 的无封面窗就被撑成 1300x700。
+            if math.abs(d.w - 1300) <= 2 and math.abs(d.h - 700) <= 2 then return end
+            -- 判据与 cover-art.conf 的 profile-cond 同源：封面 profile 命中期间一律不记，
+            -- 免得用户把音乐页拖大后被误当成"通用用户尺寸"带到别的场景。
+            if mp.get_property_native("current-tracks/video/image") == true then return end
             local changed = not saved_w or math.abs(saved_w - d.w) > 2 or math.abs(saved_h - d.h) > 2
             saved_w, saved_h = d.w, d.h
             -- 关键：稳定态就把 geometry 选项同步成当前窗口尺寸。
             -- audio-info.conf 的 [no-art] profile 切集瞬间会把 geometry 临时改成
-            -- 640x180，profile-restore=copy 还原到「命中前的值」——也就是这里写入的
+            -- 1200x450，profile-restore=copy 还原到「命中前的值」——也就是这里写入的
             -- 用户尺寸，而不是 mpv.conf 默认的视频 100%。这样第一次切集就不再出现
             -- 「还原到视频尺寸 → 0.9s 后再补回用户尺寸」的两段跳变。
             -- 只在尺寸真的变化时写，避免 osd 事件反馈循环。
@@ -405,6 +1252,11 @@ if o.keep_window_size then
     local function restore()
         settling = false
         if mp.get_property_native("fullscreen") or not saved_w or not saved_h then return end
+        -- 两个音频 profile 命中期间不还原：尺寸由 profile 说了算
+        -- （[no-art] 1200x450 / [cover-art] 1300x700），别被记住的用户尺寸覆盖。
+        -- [cover-art] 判据同 profile-cond；[no-art] 判据 = 没有视频轨。
+        if mp.get_property_native("current-tracks/video/image") == true then return end
+        if not mp.get_property_native("current-tracks/video") then return end
         local d = mp.get_property_native("osd-dimensions") or {}
         if d.w and (math.abs(d.w - saved_w) > 2 or math.abs(d.h - saved_h) > 2) then
             -- geometry 只给 wh、不给 xy：本机实测窗口左上角不动，只把客户区尺寸拉回
@@ -413,7 +1265,7 @@ if o.keep_window_size then
     end
     -- 切集一开始就冻结 remember：end-file 早于 profile 命中，此时把 geometry
     -- 钉回稳定态用户尺寸，让 [no-art] profile-restore=copy 保存的「命中前值」
-    -- 就是用户尺寸。否则快速连续切集时 profile 命中瞬间采样会把 640x180 写进去。
+    -- 就是用户尺寸。否则快速连续切集时 profile 命中瞬间采样会把 1200x450 写进去。
     mp.register_event("end-file", function()
         settling = true
         if saved_w and saved_h and not mp.get_property_native("fullscreen") then
@@ -428,7 +1280,7 @@ if o.keep_window_size then
             end)
         end
         -- audio-info.conf 的 no-art profile 在切集瞬间也会命中（current-tracks/video
-        -- 短暂为 nil），把窗口拉成 640x180 再还原；所以等它稳定后补一次精确尺寸。
+        -- 短暂为 nil），把窗口拉成 1200x450 再还原；所以等它稳定后补一次精确尺寸。
         settling = true
         mp.add_timeout(0.9, restore)
     end)
@@ -438,6 +1290,47 @@ if o.keep_window_size then
     -- profile-restore=copy 还原回来时直接就是正确尺寸，第一次切集也不再两段跳变。
     mp.add_periodic_timer(0.2, remember)
 end
+
+-- ============================================================
+-- ①f 音频页窗口尺寸守护（profile 切换竞态兜底）
+--   实测 [cover-art] → [no-art] 切换时，cover-art 的 profile-restore=copy 会在
+--   [no-art] 命中之后把 geometry 还原掉：窗口停在 autofit-larger 的 1200x1200，
+--   或残留 cover-art 的 1300x700，而不是 [no-art] 的 1200x450。
+--   所以在 file-loaded 后的短窗口内主动校正，之后不再干预（用户可自由缩放）。
+--   真视频不动，交给 ①d 的 keep_window_size 用户尺寸。
+-- ============================================================
+local function size_guard()
+    if mp.get_property_native("fullscreen") then return end
+    local want_w, want_h
+    if art_on and art_has_cover then
+        want_w, want_h = 1300, 700
+    elseif art_on then
+        -- 无封面 + 有歌词的音乐页：1200x450 紧凑单行模式。
+        -- 1300x700 时 OSC 底栏会与歌词区重叠（音量图标压住歌词），450 高才排得开。
+        want_w, want_h = 1200, 450
+    elseif not mp.get_property_native("current-tracks/video")
+        and mp.get_property_native("current-tracks/video/image") ~= true then
+        -- 无视频轨且无封面轨 = [no-art] 紧凑信息窗。
+        -- 有封面轨（image=true）时不校正：那种情况 [cover-art] 命中，
+        -- 窗口该保持 1300x700，哪怕本页因有歌词而不画音乐页。
+        want_w, want_h = 1200, 450
+    else
+        return
+    end
+    local d = mp.get_property_native("osd-dimensions") or {}
+    if not d.w or not d.h then return end
+    if math.abs(d.w - want_w) > 2 or math.abs(d.h - want_h) > 2 then
+        mp.set_property("geometry", string.format("%dx%d", want_w, want_h))
+    end
+end
+
+mp.register_event("file-loaded", function()
+    -- 三次采样：art_decide 由 current-tracks observer + 0.15s 定时器驱动，
+    -- 0.35s 时 art_on 可能还没定；profile-restore 的还原时机也不固定。
+    for _, t in ipairs({ 0.35, 0.9, 1.6 }) do
+        mp.add_timeout(t, size_guard)
+    end
+end)
 
 -- ============================================================
 -- ①c 外挂字幕改动后自动重读（2026-11-17 新增，用户要求，默认开）

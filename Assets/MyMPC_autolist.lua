@@ -348,10 +348,22 @@ local function build(dir, cur_name)
     local entries = utils.readdir(dir, 'files')
     if not entries then return nil end
 
+    local kind = kind_of(cur_name)
+
+    -- 纯音频（音乐）：mpv 原生 autocreate-playlist=same 会把同目录所有子文件夹都塞进列表。
+    -- 音乐走独立判据：只收同目录、受支持的音频文件，按自然序全部入列。
+    -- 封面图 / LRC / SRT / ASS / 视频 / 子目录一律不收；当前项停在自然序里的真实位置。
+    if kind == 'audio' then
+        local audio = {}
+        for _, name in ipairs(entries) do
+            if kind_of(name) == 'audio' then audio[#audio + 1] = name end
+        end
+        table.sort(audio, function(a, b) return natkey(a) < natkey(b) end)
+        return #audio > 0 and audio or nil
+    end
+
     local cur_core = core_of(cur_name)
     if #cur_core < o.min_len and not pure_num(cur_core) then return nil end
-
-    local kind = kind_of(cur_name)
 
     local picked = { cur_name }
     for _, name in ipairs(entries) do

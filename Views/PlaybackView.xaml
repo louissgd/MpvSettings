@@ -27,7 +27,7 @@
                 <controls:OptionRow Title="跳过 DVD/蓝光原盘菜单" Description="打开时直接播正片，不进原盘菜单。默认关闭 = 进菜单（同 DVD/蓝光播放机），对 IFO、index.bdmv、dvd:// 与 ISO 都生效。含 JAR 的蓝光（BD-J 菜单）不受此开关影响，一律直接播正片">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding SkipDiscMenu, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="底部进度条" Description="播放时在窗口底部显示一条细横线游标（透明轨道），随进度移动；窗口与全屏都显示。纯音频无封面时由信息窗自己显示进度">
+                <controls:OptionRow Title="底部进度条" Description="播放时在窗口底部显示一条细横线游标（透明轨道），随进度移动；窗口与全屏都显示。纯音频无封面时这条线不画，进度看 OSC 底栏">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding OsdProgress, Mode=TwoWay}" />
                 </controls:OptionRow>
                 <controls:OptionRow Title="全屏系统时间" Description="全屏时在左上角或右上角显示很小的系统时间（HH:MM，不是视频播放时间）；窗口模式不显示。改动需重启播放器生效">
@@ -81,20 +81,12 @@
 
         <controls:SettingCard Title="纯音频封面">
             <StackPanel>
-                <controls:OptionRow Title="默认显示封面" Description="纯音频文件带内嵌封面时自动显示，不影响正常视频播放。"
+                <controls:OptionRow Title="默认显示封面" Description="纯音频文件带内嵌封面时自动开音乐页：左侧封面，右侧标题、音轨格式与播放列表，有歌词时显示歌词（「歌词 / 播放列表」可随时切换）。不影响正常视频播放。"
                                     IsNote="True">
                     <TextBlock Text="已开启 · 默认" FontSize="12" Foreground="{StaticResource WeakTextBrush}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="打开时按封面原始大小" Description="默认开启：窗口按封面原始尺寸（100%）打开，超过「窗口上限」则缩到上限；拖动窗口边框时封面等比缩放、只保持比例。关闭则不受上限约束，超大封面会撑出屏幕">
-                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding CoverOriginal, Mode=TwoWay}" />
-                </controls:OptionRow>
-                <controls:OptionRow Title="封面窗口上限" Description="纯音频封面窗口的尺寸上限，400 × 400 到 1600 × 1600，默认 1200 × 1200；不设下限，可拖到任意小">
-                    <controls:ValueSlider Value="{Binding CoverMax, Mode=TwoWay}" Minimum="400" Maximum="1600"
-                                          SmallChange="100" LargeChange="200" TickFrequency="100"
-                                          Format="{}{0:0} × {0:0}" />
-                </controls:OptionRow>
                 <controls:OptionRow Title="配置接入状态"
-                                    Description="上面两项需要相关配置就绪才能生效"
+                                    Description="需要相关配置就绪才能生效"
                                     IsNote="True">
                     <TextBlock Text="{Binding CoverConfStatus}" FontSize="12"
                                Foreground="{StaticResource WeakTextBrush}" TextWrapping="Wrap"
@@ -105,12 +97,16 @@
 
         <controls:SettingCard Title="无封面音频">
             <StackPanel>
-                <controls:OptionRow Title="无封面时显示紧凑信息窗" Description="显示时间码、曲目信息与进度条；右上柱形为装饰动画，非真实频谱，格式信息显示在柱形下方">
+                <controls:OptionRow Title="无封面时显示紧凑音乐页" Description="无封面纯音频开一个 1200 × 450 的紧凑窗口：标题、艺人 · 专辑、格式行与「歌词 / 播放列表」按钮，中间是歌词（上一句 / 当前句高亮 / 下一句）或可滚轮滚动、点击选曲的播放列表。没有装饰性柱形频谱、时间码与进度条，进度交给 OSC 底栏">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NoArtUi, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="窗口尺寸" Description="信息窗固定为 640 × 180，不提供调节"
+                <controls:OptionRow Title="窗口尺寸" Description="无封面音乐页固定 1200 × 450，不提供调节"
                                     IsNote="True">
-                    <TextBlock Text="640 × 180" FontSize="12" Foreground="{StaticResource WeakTextBrush}" />
+                    <TextBlock Text="1200 × 450" FontSize="12" Foreground="{StaticResource WeakTextBrush}" />
+                </controls:OptionRow>
+                <controls:OptionRow Title="空窗尺寸" Description="还没载入文件时的空白窗口固定 640 × 360，不提供调节"
+                                    IsNote="True">
+                    <TextBlock Text="640 × 360" FontSize="12" Foreground="{StaticResource WeakTextBrush}" />
                 </controls:OptionRow>
                 <controls:OptionRow Title="配置接入状态"
                                     Description="关闭上面的开关后，纯音频将按播放器默认行为处理（不单独开窗口）"
@@ -131,7 +127,7 @@
                 </controls:OptionRow>
                 <controls:OptionRow Title="其它窗口键都按视频分辨率" Description="双击打开视频 = 视频分辨率的 100%；Alt+` / Alt+1 / Alt+2 / Alt+3 = 视频分辨率的 25% / 50% / 100% / 200%。只有 Alt+4 以屏幕为基准"
                                     IsNote="True" />
-                <controls:OptionRow Title="倍率键不生效的情况" Description="纯音频信息窗没有画面；纯音频有封面时全部倍率键（Alt+` / 1 / 2 / 3 / 4）都屏蔽，只能拖动窗口边框调整大小，封面会等比缩放"
+                <controls:OptionRow Title="倍率键不生效的情况" Description="纯音频紧凑页没有画面；纯音频有封面时全部倍率键（Alt+` / 1 / 2 / 3 / 4）都屏蔽，只能拖动窗口边框调整大小，封面会等比缩放"
                                     IsNote="True">
                     <TextBlock Text="按 Alt+4 生效" FontSize="12"
                                Foreground="{StaticResource WeakTextBrush}" />

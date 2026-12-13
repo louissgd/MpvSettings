@@ -214,7 +214,7 @@ public sealed class DraftBaseline
         "CloseAfterPlay",
         "SubsMatchOsLanguage", "SubsFallbackForced", "SubAutoReload", "OsdProgress",
         "FsClock", "FsClockPosIndex", "KeepWindowSize", "SubCodepage", "SubCodepageCustom",
-        "CustomOsc", "OscInfo", "CoverOriginal", "CoverMax",
+        "CustomOsc", "OscInfo",
         "NoArtUi", "FitRatio", "AllowMultiInstance",
         // 页 A 弹窗「字幕样式」（只写 SRT 等纯文本；sub-ass-override=no 保护 ASS/SUP）
         "SubFont", "SubColor", "SubFontSize", "SubLineSpacing", "SubBold", "SubItalic",

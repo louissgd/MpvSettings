@@ -540,43 +540,39 @@ public static class WritePlanBuilder
         //
         // 放在所有其它键之后：要等这批改动算完，才知道「用户这次是不是真的在保存」。
         // 缺文件就补，是 1.2 节的要求，但不能「打开看一眼就写盘」——所以仅在本次确实有其它改动时才顺带补。
-        bool coverChanged = baseline.Changed(d, "CoverOriginal", "CoverMax");
+        // 1.2.0：「按封面原始大小 / 封面窗口上限」两个开关已删，cover-art.conf 变成纯结构文件
+        //       （只写 profile-cond / restore / video-unscaled / geometry=1300x700）。
+        //       因此这里没有「参数变了要重写」的判据，只在文件缺失或 include 缺失时顺带补。
         bool coverMissing = !s.CoverArt.Exists || !m.HasInclude("cover-art.conf");
         bool otherChanges = plan.KeyCount > 0 || plan.Registry.HasChanges;
+        // 盘上那份如果还带着 1.0.8 时代的 autofit-larger（或别的旧内容），按生成内容纠正。
+        // 仍然要等 otherChanges：单纯打开设置程序不写盘。
+        string coverNl = s.CoverArt.Exists && !s.CoverArt.Crlf ? "\n" : "\r\n";
+        string coverWant = BuildCoverArt(coverNl);
+        bool coverStale = s.CoverArt.Exists && !Same(s.CoverArt.RawText, coverWant);
 
-        if (coverChanged || (coverMissing && otherChanges))
+        if ((coverMissing || coverStale) && otherChanges)
         {
-            double raw = Math.Round(d.CoverMax);
-            if (raw < 400 || raw > 1600)
-            {
-                plan.Blockers.Add($"封面窗口上限 {raw:0} 超出 400–1600，已阻止写入");
-            }
-            else
-            {
-                int max = (int)(Math.Round(raw / 100.0, MidpointRounding.AwayFromZero) * 100);
-                if (max != raw)
-                    plan.Warnings.Add($"封面窗口上限 {raw:0} 不在 100 的整数倍上，已吸附为 {max}");
+            var cover = plan.For(CoverLabel, s.Locator.CoverArtConf);
+            cover.NewContent = coverWant;
+            cover.IsCreate = !s.CoverArt.Exists;
+            cover.WholeFileKind = "封面条件 profile";
 
-                var cover = plan.For(CoverLabel, s.Locator.CoverArtConf);
-                cover.NewContent = BuildCoverArt(d, max, s.CoverArt.Exists && !s.CoverArt.Crlf ? "\n" : "\r\n");
-                cover.IsCreate = !s.CoverArt.Exists;
-                cover.WholeFileKind = "封面条件 profile";
+            // include 是"启用封面 profile"的开关，没有它整个文件都是死配置
+            if (!m.HasInclude("cover-art.conf"))
+                plan.For(MpvLabel, mpvPath).Changes.Add(new KeyChange
+                {
+                    Key = "include",
+                    To = "~~/cover-art.conf",
+                    Append = true,
+                    AppendOnly = true,   // include 可能已有多行，只追加、不改别人那几行
+                });
 
-                // include 是"启用封面 profile"的开关，没有它整个文件都是死配置
-                if (!m.HasInclude("cover-art.conf"))
-                    plan.For(MpvLabel, mpvPath).Changes.Add(new KeyChange
-                    {
-                        Key = "include",
-                        To = "~~/cover-art.conf",
-                        Append = true,
-                        AppendOnly = true,   // include 可能已有多行，只追加、不改别人那几行
-                    });
-
-                if (!coverChanged)
-                    plan.Warnings.Add(s.CoverArt.Exists
-                        ? "cover-art.conf 已存在但未接入（mpv.conf 缺 include 行），本次将补回并按其内容重写"
-                        : "cover-art.conf 尚未创建，本次将新建并按本窗口设置写入");
-            }
+            plan.Warnings.Add(!s.CoverArt.Exists
+                ? "cover-art.conf 尚未创建，本次将新建"
+                : coverMissing
+                    ? "cover-art.conf 已存在但未接入（mpv.conf 缺 include 行），本次将补回并按其内容重写"
+                    : "cover-art.conf 内容已过时（旧版 autofit-larger 等），本次按当前结构重写");
         }
 
         // ==================== 页 B · 着色器清单（1.1.7，独立 conf + include） ====================
@@ -849,13 +845,11 @@ public static class WritePlanBuilder
     /// profile-cond 只认「当前视频轨本身是图」这一条：实测 not video / video-params==nil 在正常视频上也会误触发；
     /// profile-restore=copy 保证从纯音频切到视频时把封面相关键还原，不改视频播放行为。
     ///
-    /// 1.0.8 口径（对齐 MPC-HC）：
-    ///   video-unscaled=no        封面随窗口等比缩放 —— 拖大窗口封面跟着变大，只保比例
-    ///   autofit-larger=上限      打开时窗口按封面原始尺寸（100%），超过上限才缩
-    /// 不设 autofit-smaller：mpv 没有窗口最小尺寸属性，完全对齐 MPC-HC 可拖到 0×0。
-    /// 「封面原始大小」开关关闭时，不写 autofit-larger：窗口不再按封面尺寸自适应。
+    /// 1.2.0 口径：音乐页布局固定 1300x700，封面由 Lua 用 video-zoom / video-pan 摆进左半区，
+    /// 所以 1.0.8 时代的 autofit-larger（按封面原始尺寸开窗 + 上限）已彻底删除——
+    /// 实测 geometry 恒优先于 autofit-larger，那两个开关留着也只是一组不生效的配置。
     /// </summary>
-    private static string BuildCoverArt(SettingsDraft d, int max, string nl)
+    private static string BuildCoverArt(string nl)
     {
         var lines = new List<string>
         {
@@ -865,9 +859,9 @@ public static class WritePlanBuilder
             "profile-restore=copy",
             // 旧值 downscale-big 只缩不放，拖大窗口只多黑边，已弃用（1.0.7 曾误用它）
             "video-unscaled=no",
+            // 音乐页固定窗口：左侧封面 + 右侧标题/格式/歌词或列表，尺寸由 size_guard 兜底校正。
+            "geometry=1300x700",
         };
-        if (d.CoverOriginal)
-            lines.Add("autofit-larger=" + max + "x" + max);
         return string.Join(nl, lines) + nl;
     }
 
@@ -877,18 +871,36 @@ public static class WritePlanBuilder
     ///   · 条件里不能带 audio-params：loadfile 期间它会短暂变 nil，条件抖动 → profile 被 Restoring，
     ///     force-window 一起回退 → 窗口销毁重建，就是「单实例转发后窗口回到 960x540」的真正成因；
     ///   · 纯音频在 mpv 原生行为下**根本不创建窗口**，所以必须在 profile 里 force-window=yes。
+    ///
+    /// 1.2.0：无文件窗与 [no-art] 解绑。
+    ///   [no-art] 原来的条件只有「没有视频轨」，而「还没载入任何文件」同样没有视频轨，
+    ///   于是空窗被一起套成 1200x450（实测 idle 时 idle-active=true、path=nil，osd 1200x450）。
+    ///   现在把两者判据拆成互斥的一对：
+    ///     [no-art]  = 没有视频轨 且 不在 idle（真实的无封面音频）
+    ///     [no-file] = idle-active == true（启动后未载入文件 / 文件关掉后的空窗）
+    ///   用 idle-active 而不是 path == nil：loadfile 期间/换集间隙 path 会短暂为空，
+    ///   拿 path 判会跟着抖（同上面 audio-params 的坑），idle-active 只在真 idle 时为真。
+    ///   两个 profile 条件互斥，不会同时命中，profile-restore=copy 的栈也就不会互相打架。
+    ///   实测：idle 640x360（ml/mr=0，正好 16:9）、无封面音频 1200x450、有封面 1300x700，
+    ///   且 idle → 载入文件的窗口句柄不重建。
     /// </summary>
     private static string BuildAudioInfo()
     {
         var lines = new[]
         {
-            "# 由 MPV 设置 EXE 管理：无封面音频信息窗，勿手工改动段落名",
+            "# 由 MPV 设置 EXE 管理：无封面音频紧凑音乐页 / 空窗，勿手工改动段落名",
             "[no-art]",
-            "profile-cond=p[\"current-tracks/video\"] == nil",
+            "profile-cond=p[\"current-tracks/video\"] == nil and p[\"idle-active\"] == false",
             "profile-restore=copy",
             "force-window=yes",
-            "geometry=640x180",
+            "geometry=1200x450",
             "osd-scale-by-window=no",
+            string.Empty,
+            "[no-file]",
+            "profile-cond=p[\"idle-active\"] == true",
+            "profile-restore=copy",
+            "force-window=yes",
+            "geometry=640x360",
         };
         return string.Join("\r\n", lines) + "\r\n";
     }

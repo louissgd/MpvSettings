@@ -116,7 +116,8 @@ public sealed class SettingsDraft : ObservableObject
     private bool _subAutoReload = true;
     // 顶部细横线进度条（script-opts/MyMPC.conf: osd_progress，2026-11-23 新增）。
     // 移植自 mpv-lazy/uosc 的 progress 视觉：窗口与全屏都显示一条贴顶细线 + 移动游标。
-    // 默认开（本包出厂值）；缺键时按开处理，写盘显式补键。纯音频无封面时跳过（信息窗自带进度条）。
+    // 默认开（本包出厂值）；缺键时按开处理，写盘显式补键。纯音频无封面时不画这条线
+    // （MyMPC_ui.lua 的 pg_draw 见 no_art 直接 return；那条窗口的进度只在 OSC 底栏）。
     private bool _osdProgress = true;
     // 1.1.6：全屏系统时间（不是视频时间）。写在 script-opts/MyMPC.conf 的 fs_clock：
     //   off = 不显示 / left = 左上角 / right = 右上角；出厂默认 off。
@@ -148,7 +149,6 @@ public sealed class SettingsDraft : ObservableObject
     //   倍率键   → 封面状态下全部屏蔽（见 scripts/fit90.lua 的 scale_key）
     //   mpv 无窗口最小尺寸属性，故不设下限，可拖到 0×0（与 MPC-HC 一致）
     // 所以「封面原始大小」默认开启；关闭时窗口不再按封面尺寸自适应（走 mpv 全局默认）。
-    private bool _coverOriginal = true; private double _coverMax = 1200;
     private bool _noArtUi = true; private double _fitRatio = 90; private bool _allowMultiInstance;
     // 1.1.5：播放完成后关闭播放器（mpv.conf: idle）。
     // 这个开关以前只有 setting.ahk 的 Button10 有，MpvSettings 里缺，等于「用 GUI 配过的用户
@@ -307,8 +307,6 @@ public sealed class SettingsDraft : ObservableObject
     /// 视频编码 / 分辨率 / 帧率 / 音频编码 / 声道 n→n。script-opts/osc.conf: mediainfo，默认开。
     /// </summary>
     public bool OscInfo { get => _oscInfo; set => Set(ref _oscInfo, value); }
-    public bool CoverOriginal { get => _coverOriginal; set => Set(ref _coverOriginal, value); }
-    public double CoverMax { get => _coverMax; set => Set(ref _coverMax, value); }
     public bool NoArtUi { get => _noArtUi; set => Set(ref _noArtUi, value); }
     public double FitRatio { get => _fitRatio; set => Set(ref _fitRatio, value); }
     public bool AllowMultiInstance { get => _allowMultiInstance; set => Set(ref _allowMultiInstance, value); }
@@ -846,11 +844,9 @@ public sealed class SettingsDraft : ObservableObject
         string sa = m.Get("sub-ass-override", "no");
         SubProtectAss = sa is "no" or "";
 
-        // cover-art.conf 不存在时按出厂默认；include 行缺失由阶段 ③ 补回，不代表开关关闭
-        // 1.0.8：video-unscaled 恒为 no（封面随窗口等比缩放），所以开关不能再从它反推，
-        //        改看 autofit-larger 在不在 —— 老配置（1.0.6/1.0.7）都有这行，仍判为开启。
-        CoverOriginal = c.Has("autofit-larger") || c.Has("autofit");
-        CoverMax = SnapCover(c.Get("autofit-larger", "1200x1200"));
+        // 1.2.0：封面窗口固定 1300x700（音乐页布局），「按封面原始大小 / 窗口上限」
+        //        两项已删除 —— geometry 恒优先于 autofit-larger，那两个开关本来就不再生效。
+        //        cover-art.conf 里的 autofit-larger 会在下一次整文件重写时被清掉。
 
         // 外挂字幕热重载：只有显式写 sub_autoreload=no 才算关闭；缺键/文件未创建按出厂默认「开启」
         SubAutoReload = !string.Equals(o.Get("sub_autoreload", "yes"), "no", StringComparison.OrdinalIgnoreCase);
@@ -1089,7 +1085,6 @@ public sealed class SettingsDraft : ObservableObject
         SubFontSize = 48; SubLineSpacing = 0; SubBold = false; SubItalic = false;
         SubOutlineSize = 1; SubShadowOffset = 0; SubMarginX = 19; SubMarginY = 34;
         SubProtectAss = true;
-        CoverOriginal = true; CoverMax = 1200;
         NoArtUi = true; FitRatio = 90; AllowMultiInstance = false;
     }
 
@@ -1257,13 +1252,4 @@ public sealed class SettingsDraft : ObservableObject
     private static double Clamp(double v, double lo, double hi)
         => double.IsNaN(v) ? lo : Math.Max(lo, Math.Min(hi, v));
 
-    /// <summary>autofit-larger 形如 1200x1200；非数字（如 60%x60%）回落到出厂默认。</summary>
-    private static double SnapCover(string v)
-    {
-        string first = v.Split('x', 'X')[0].Trim();
-        if (!double.TryParse(first, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
-            return 1200;
-        d = Clamp(d, 400, 1600);
-        return Math.Round(d / 100) * 100;
-    }
 }

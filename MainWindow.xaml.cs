@@ -31,7 +31,7 @@ public partial class MainWindow : Window
 
     private static readonly Dictionary<string, (string Hint, string Config)> PageMeta = new()
     {
-        ["播放"]   = ("常规播放、纯音频封面 / 信息窗、Alt+4 屏幕缩放与单实例", "mpv.conf · audio-info.conf"),
+        ["播放"]   = ("常规播放、纯音频音乐页与空窗", "mpv.conf · audio-info.conf"),
         ["画面"]   = ("HDR 与色调映射、拖动窗口时的比例行为", "mpv.conf · hdr-autoswitch.conf"),
         ["着色器"] = ("GLSL 着色器清单与缓存清理", "shaders · mympc-shaders.conf"),
         ["音频"]   = ("BassMax 音效：滤镜常驻，开关只改注册表", "mpv.conf · HKCU\\Software\\BassMax"),

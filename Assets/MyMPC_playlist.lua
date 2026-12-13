@@ -38,11 +38,13 @@ local function open()
                                 mark, i, display_name(entry.filename or ""))
     end
 
+    -- 提示写明 fzy 能力：打开后直接打字即按文件名模糊过滤，↑↓ 选中、Enter 跳转、Esc 关闭。
+    -- 右上角 N/M 是「匹配数/总数」，不是加载进度。
     local prompt
     if pos >= 0 then
-        prompt = string.format("播放列表（%d 项 · 当前第 %d 项）", count, pos + 1)
+        prompt = string.format("播放列表（%d 项 · 当前第 %d 项）— 直接输入文字过滤，Enter 跳转", count, pos + 1)
     else
-        prompt = string.format("播放列表（%d 项）", count)
+        prompt = string.format("播放列表（%d 项）— 直接输入文字过滤，Enter 跳转", count)
     end
 
     input.select({
