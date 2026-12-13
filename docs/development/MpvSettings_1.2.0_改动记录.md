@@ -225,4 +225,11 @@ geometry=640x360
 **产物**：`MyMPC_ui.lua` **md5 `162f118e333d1d04505fc5ee9f922791`**（1882 行，LF，+31 行），
 生产 / `12.mpv` / `Assets` 三处一致；EXE 重编 **770,774 B / md5 `cc886b08ff53e9dee6de5a1ced369a59`**，
 publish / `12.mpv` / 生产三处一致。改动前备份 `<开发包根>\_bak_crosskind_20261214_0110`。
-版本号未动（仍 1.2.0），是否出 1.2.1 待定。
+**按用户要求不升版，直接强制更新 1.2.0（01:17–01:20）**：提交 `033ae55` 快进到 `main`；
+annotated tag `v1.2.0` 强制指向 `033ae55`（推送输出 `f77b57c...36b5f30 v1.2.0 -> v1.2.0 (forced update)`）。
+**提交后重编 EXE**（SourceLink 写入新 commit）**770,774 B / md5 `193da0b596082ca1c976f5a5d71c1978` /
+sha256 `2cfffdb4dbbe21e7233d7062df88582d50ba74450615f739eb1958bdd28b7a62` /
+`ProductVersion=1.2.0+033ae55…`**，publish / `12.mpv` / 生产三处同步。
+Release **480608262** 先删旧资产（768,726 B）再重传（asset id **875575193**），GitHub digest 与本地一致；
+`releases/download/v1.2.0/MpvSettings.exe` 回读 **字节完全相同**。发版正文补「音频 ↔ 视频切换不再沿用音频窗口」一条。
+新 EXE 跑 `--default` 退出码 0、`audio-info.conf` 与生产逐字节一致。
