@@ -80,6 +80,12 @@ local music_should
 
 local ov, timer, no_art
 
+-- 上一个被判定的文件类型：idle / music / video。
+-- 音频 ↔ 视频是「跨界」，必须清掉 profile 还原栈留在 geometry 里的尺寸（见 ①f），
+-- 视频 ↔ 视频才是 ①d 要维护的「切集沿用当前窗口」场景。
+local last_kind = "idle"
+local keep_forget           -- ①d 提供：清空记住的用户尺寸
+
 local function fmt(t)
     local s = math.floor(tonumber(t) or 0)
     return string.format("%02d:%02d", math.floor(s / 60), s % 60)
@@ -1215,6 +1221,8 @@ if o.keep_window_size then
     local flipped = false
     local saved_w, saved_h = nil, nil
     local settling = false
+    -- 供 ①f 跨界复位用：音频页期间从不记尺寸，这里清一下防残留（见 ①f 注释）
+    keep_forget = function() saved_w, saved_h = nil, nil end
     local function remember()
         -- 过渡期（切集时 current-tracks/video 会短暂为 nil）+ 全屏都不记
         if settling or mp.get_property_native("fullscreen") then return end
@@ -1304,17 +1312,41 @@ local function size_guard()
     local want_w, want_h
     if art_on and art_has_cover then
         want_w, want_h = 1300, 700
+        last_kind = "music"
     elseif art_on then
         -- 无封面 + 有歌词的音乐页：1200x450 紧凑单行模式。
         -- 1300x700 时 OSC 底栏会与歌词区重叠（音量图标压住歌词），450 高才排得开。
         want_w, want_h = 1200, 450
+        last_kind = "music"
     elseif not mp.get_property_native("current-tracks/video")
         and mp.get_property_native("current-tracks/video/image") ~= true then
-        -- 无视频轨且无封面轨 = [no-art] 紧凑信息窗。
+        -- 无视频轨且无封面轨 = [no-art] 紧凑音乐页。
         -- 有封面轨（image=true）时不校正：那种情况 [cover-art] 命中，
         -- 窗口该保持 1300x700，哪怕本页因有歌词而不画音乐页。
         want_w, want_h = 1200, 450
+        last_kind = "music"
     else
+        -- 真视频：只有「跨界」（音乐页 / 空窗 → 视频）才复位窗口。
+        --
+        -- 为什么必须复位：audio-info.conf 的两个 profile 用 geometry 控窗口，
+        -- profile-restore=copy 会把「命中前的 geometry」存起来。加到音频时，
+        -- [no-file] 的 640x360 被 [no-art] 当成旧值保存，切到视频时再还原 ——
+        -- 而还原路径上的 geometry 按 DIP 解释（本机 150%），640x360 变成 960x540 物理，
+        -- 于是 mpv 的 autofit 不再介入，4K 视频被开成 960x540，远小于视频 100%。
+        -- 清空后 mpv 重新走 autofit，与直接双击视频完全一致（4K / 本机 = 3733x2100）。
+        -- 视频 → 视频切集不清，保持 ①d「沿用当前窗口」的用户尺寸。
+        if last_kind ~= "video" then
+            if keep_forget then keep_forget() end
+            mp.set_property("auto-window-resize", "yes")
+            mp.set_property("geometry", "")
+            mp.add_timeout(0.45, function()
+                -- 开窗完成后再关掉：后续 playlist-next / prev 不按新视频尺寸重置
+                if o.keep_window_size and not mp.get_property_native("fullscreen") then
+                    mp.set_property("auto-window-resize", "no")
+                end
+            end)
+        end
+        last_kind = "video"
         return
     end
     local d = mp.get_property_native("osd-dimensions") or {}
