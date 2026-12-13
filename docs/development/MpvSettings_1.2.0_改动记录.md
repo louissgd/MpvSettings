@@ -59,7 +59,7 @@
 
 ## 4. 窗口尺寸：profile 与守护
 
-``conf
+```conf
 # audio-info.conf（EXE 独占生成）
 [no-art]
 profile-cond=p["current-tracks/video"] == nil and p["idle-active"] == false
@@ -73,7 +73,7 @@ profile-cond=p["idle-active"] == true
 profile-restore=copy
 force-window=yes
 geometry=640x360
-``
+```
 
 - **解绑根因**：原 `[no-art]` 条件只有「没有视频轨」，而 idle（没载入文件）同样没有视频轨，
   于是空窗一起吃 1200x450（实测 idle 时 `idle-active=true`、`path=nil`，osd 1200x450，
@@ -158,3 +158,23 @@ geometry=640x360
   用户确认「保持 1200×1000 物理」。1.1.6 及更早的 1000×680 DIP（150% 下 1500×1020）已不再使用。
 - 产物：EXE **768,726 B / md5 `6b622673092a101fc841c2b07389bc2f`**，publish / `12.mpv` / 生产三处一致；
   `cover-art.conf` 生产与 `12.mpv` 两份同 md5 `cbefa5fb0895b07d69d4f020b4b7c72b`。
+
+## 10. 发版结果（2026-12-14 00:52）
+
+- 提交 `7a7476f`（`1bfe57b..7a7476f`，13 个文件 +1240/−104），annotated tag `v1.2.0` 已推。
+- Release https://github.com/louissgd/MpvSettings/releases/tag/v1.2.0 （release id **480608262**），
+  资产 `MpvSettings.exe` **768,726 B / md5 `f2104158e3b73ea49959d35e2bd0ba49` / sha256 `5fd73bda8bf2917e55d8ca5e300a31027dfdd9ba0574c786b954ad1cefb09a43`**。
+  回读下载链接哈希一致（md5 与 sha256 都对上），GitHub 侧 digest 亦为 `sha256:5fd73bda…`。
+- `FileVersion=1.2.0.0`、`ProductVersion=1.2.0+7a7476f9…`（`AppInfo` 会剥掉 `+` 后缀，界面显示 v1.2.0）。
+- **EXE 在提交后重编**，因此 md5 与第 9 节记录的 `6b622673…`（提交前产物）不同：一是
+  SourceLink 把 commit 短哈希写进 `InformationalVersion`，二是 `BuildAudioInfo()` 的头注释改成
+  「无封面音频紧凑音乐页 / 空窗」（`audio-info.conf` 现 md5 `add21676f4b78d235fd718383566a500`，生产与 `12.mpv` 两份一致）。
+  这是正常差异，不是拿错文件——三处 md5 一致即可。
+- `--default` 写盘验证（临时配置目录，退出码 0）：`audio-info.conf` 13 行、`[no-art]` 带 `idle-active == false`、
+  `[no-file]` 640x360、`cover-art.conf` 6 行无 `autofit-larger`；生产配置未被污染（临时目录副本操作）。
+- 真实播放器冒烟（生产配置 + `--log-file`）：idle **640x360** / 无封面音频 **1200x450** / 有封面 **1300x700**；
+  日志 `unknown key` 0 行、`[error]` 0 行。
+- 用户文档同步：`docs/功能说明.md`（删掉「按封面原始大小 / 封面窗口上限」两行、窗口尺寸行改成音乐页三档、
+  底部进度条说明改成「这条线不画，进度看 OSC 底栏」、循环播放行补 OSC 循环模式按钮）、
+  `README.md` 播放页能力行改成「纯音频音乐页（封面 / 无封面紧凑页）与空窗尺寸」。
+- 旧 EXE 备份 `<开发包根>\_bak_exe_1.2.0_20261214_0045`（publish / 12mpv / prod 三份 `6b622673…`）。
