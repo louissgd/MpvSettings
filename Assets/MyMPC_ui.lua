@@ -662,14 +662,42 @@ local art_should = music_should   -- file-loaded 里还有一处旧引用
 --   全屏不钉：全屏宽度远大于卡片，钉死会把封面推到窗口外，保持原来的比例 pan。
 local art_pan_applied = 0
 local ART_LEFT = 64      -- 封面左边界目标像素（用户指定，2026-12-14 23:26；原 96 偏宽）
+local ART_GAP  = 64      -- 封面右边界到右侧文字起点的固定间距（2026-12-15 00:40 用户定：恒 64px，
+                         -- 不随窗口宽度/拖动变；放不下 64px 就整块隐藏。之前 8 / 16 都嫌小）
 
 -- 未加宽基准窗宽：music_rx 写死在基准窗的 60%
 local function art_base_w()
     return (o.music_rx or 0) > 0 and o.music_rx / 0.60 or 1300
 end
 
--- 右侧内容起点（与 art_redraw 里同一套算式）：窗口比基准窄时按 75% 收
-local function art_rx(W)
+-- 右侧内容起点（与 art_redraw 里同一套算式）：窗口比基准窄时按 75% 收。
+-- 2026-12-15：封面优先。左边界钉死在 ART_LEFT 之后，窗口一拉高封面就变宽
+-- （video-zoom 固定，cover_w 随 H 长），固定像素的 music_rx 会被封面压住。
+-- 这时把右侧内容（标题/歌词/列表）起点右移、可用宽度 RW 跟着缩窄，
+-- 而不是反过来把封面往右推。上限 0.85W 只用来防止文字区宽度归零。
+-- cover_w 传 nil 时按老行为（无封面的紧凑页 / 旧调用点）。
+-- 封面在屏幕上实际占的横向范围（mpv 渲染结果，含 keepaspect 上下补边 / pan / zoom）。
+-- 2026-12-15：这是唯一不漏项（par / crop / zoom / pad）的读法——`osd-dimensions` 的
+-- ml / mr 就是左右黑边，所以封面左边界 = ml、右边界 = w - mr（w 是窗口宽）。
+-- 自己用 video-params 推算只要有一项对不上就会差几像素，右侧文字就压到封面（用户截图）。
+local function cover_visible(W)
+    local d = mp.get_property_native("osd-dimensions") or {}
+    local winw = d.w or W
+    local ml, mr = d.ml or 0, d.mr or 0
+    local vw = winw - ml - mr
+    if not winw or winw <= 0 or vw <= 0 then return nil end
+    return { x0 = ml, x1 = winw - mr, w = vw }
+end
+
+local function art_rx(W, cover_w, cover_right)
+    -- 2026-12-15 00:40：有封面时起点只留一套口径 = 封面右边界 + ART_GAP（64）。
+    -- 原先把 music_rx（窗口 60%）当起点：1300×700 是 780，封面右 666 → 初始空隙 114（用户：
+    -- 「初始左右有很大的空隙」）；窗口一拉高封面变宽，起点改成 cover_right + 16 → 又「归 0」。
+    -- 两套口径来回切就是漂移的根，现在恒定 64，窗口窄不窄都只影响 RW，不影响起点。
+    if cover_w and cover_w > 0 then
+        return math.max(ART_LEFT + cover_w, cover_right or 0) + ART_GAP
+    end
+    -- 无封面的紧凑页不走这里，这只是兜底旧口径
     return math.min(W * 0.75, (o.music_rx and o.music_rx > 0) and o.music_rx or W * 0.60)
 end
 
@@ -685,9 +713,14 @@ local function scaled_cover_w(W, H)
     return cw > 0 and cw or artwork_width()
 end
 
--- 封面中心的目标像素：左边界固定在 ART_LEFT，与当前窗口宽度无关
-local function art_anchor_cx()
-    return ART_LEFT + artwork_width() / 2
+-- 封面中心的目标像素：左边界固定在 ART_LEFT，与当前窗口宽度无关。
+-- 2026-12-15：基准必须是「当前实际封面宽」而不是设计宽 artwork_width()。
+--   video-zoom 是固定的（art_zoom 按 music_h 算），改窗口高度时封面跟着变大/变小：
+--   anchor = ART_LEFT + 设计宽/2 的话，左边界 = ART_LEFT + (设计宽 - 实际宽)/2，
+--   窗口一拉高（实际宽 > 设计宽）就整体向左跑（用户实测）。改成实际宽后
+--   left = w/2 - cover_w/2 + (ART_LEFT + cover_w/2 - w/2) = ART_LEFT，恒等成立。
+local function art_anchor_cx(cover_w)
+    return ART_LEFT + cover_w / 2
 end
 
 local function art_pan(W, H)
@@ -695,17 +728,16 @@ local function art_pan(W, H)
     if cover_w <= 0 then return ART_PAN end
     if mp.get_property_native("fullscreen") then return ART_PAN end
     local w = (W and W > 0) and W or art_base_w()
-    local pan = (art_anchor_cx() - w / 2) / cover_w
-    -- 兜底（本机实测 1300×900 会把封面撑到 825 压住右侧文字）：
-    -- 封面右边界不进音乐区（art_rx - 8），左边界也不许整块跑出窗口。
-    -- 两个约束互斥时（封面比左栏还宽）不做夹取，宁可让它按原比例摆。
+    local pan = (art_anchor_cx(cover_w) - w / 2) / cover_w
+    -- 兜底：封面左边界不许小于 ART_LEFT（右边让位已经由 art_rx 保证，这里不再拿 rx 反推 max_left，
+    -- 否则 GAP 会被这次夹取吃掉），也不许整块跑出窗口左边。
     local left = (w - cover_w) / 2 + pan * cover_w
-    local max_left = art_rx(w) - cover_w - 8
-    if max_left > 4 then
-        if left > max_left then left = max_left
-        elseif left < 4 then left = 4 end
-        pan = (left - (w - cover_w) / 2) / cover_w
+    if left > ART_LEFT then
+        left = ART_LEFT
+    elseif left < 4 then
+        left = 4
     end
+    pan = (left - (w - cover_w) / 2) / cover_w
     return pan
 end
 
@@ -900,9 +932,19 @@ local function art_redraw()
     -- 但高度只有 450，OSC 底栏占底部约 180px 且不自动让位，所以所有元素必须压在 ~0.59H 以内。
     local compact = not art_has_cover
     -- 1.2.1：右侧内容起点固定在「未加宽」时的像素位置；加宽只扩右边，封面与左侧不动。
-    local rx = art_rx(W)
+    -- 2026-12-15：有封面时把封面实际宽度算进去——封面优先，放不下就让右侧内容右移缩窄。
+    local cover_w = art_has_cover and scaled_cover_w(W, H) or nil
+    -- 封面右边界：推算值 + mpv 实测值取大（实测 = osd-dimensions 的 w - mr）
+    local cover_right = cover_w and (ART_LEFT + cover_w) or 0
+    local vis = art_has_cover and cover_visible(W) or nil
+    if vis then cover_right = math.max(cover_right, vis.x1) end
+    local rx = art_rx(W, cover_w, cover_right)
     local RX = art_has_cover and rx or (W * 0.035)
-    local RW = W - RX - W * 0.03        -- 可用宽度
+    -- 窗口已经窄到「封面右边缘 + 间距」顶住右边，或右侧只剩 <180px 残条（实测 760×700 → RW=55
+    -- 标题被拆成 "En/d…"、胶囊压成白边；1300×1200 → RW=149，按钮直接切出窗口）：整块隐藏，只留封面。
+    local hide_right = art_has_cover and cover_w
+        and (cover_right + ART_GAP >= W or (W - rx - W * 0.03) < 180)
+    local RW = math.max(W - RX - W * 0.03, 24)   -- 可用宽度（封面优先时可能被压得很窄）
     local title  = mp.get_property("media-title") or "(no title)"
     local artist = mp.get_property("metadata/by-key/artist") or ""
     local album  = mp.get_property("metadata/by-key/album") or ""
@@ -916,6 +958,18 @@ local function art_redraw()
     local tab = art_tab or (has_lyric and "lyric" or "list")
 
     local a = {}
+
+    -- ⓪a 窗口窄过封面：右侧（标题/艺人/格式/胶囊/歌词/列表）整块不画，只留封面。
+    -- 2026-12-15 用户要求：动态读封面实际宽度，右边内容被封面锁住边界；放不下时全隐，
+    -- 不留 20~60px 的残条文字（比压封面或挤成省略号干净）。封面本身是 vo 输出，不受影响。
+    if hide_right then
+        art_hit, art_btn = {}, {}
+        art_rect = { x0 = 0, y0 = 0, x1 = 0, y1 = 0 }
+        mp.set_mouse_area(0, 0, 0, 0, ART_SECTION)
+        aov.data = ""
+        aov:update()
+        return
+    end
 
     -- ⓪ 无封面时不再画左半占位块：内容左移后整个窗口都用来显示歌词/列表
 
@@ -957,12 +1011,16 @@ local function art_redraw()
     art_btn = {}
     for _, b in ipairs(labels) do
         local tw = str_w(b.text, F_BTN) + W * 0.032
+        -- 封面优先把右侧挤窄时按钮也可能放不下：缩到窗口内并截断文字，别让胶囊跑出窗口。
+        local room = W * 0.97 - bx
+        if tw > room then tw = math.max(room, W * 0.08) end
+        local btext = fit1(esc(b.text), F_BTN, math.max(tw - W * 0.016, W * 0.02))
         local on = (tab == b.key)
         a[#a + 1] = string.format([[{\an7\p1\pos(%.0f,%.0f)%s}m 0 0 l %.0f 0 l %.0f %.0f l 0 %.0f{\p0}]],
             bx, btn_y, on and ONBG or OFFBG, tw, tw, btn_h, btn_h)
         a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f\b1%s%s}%s]],
             bx + W * 0.016, btn_y + btn_h * 0.20, F_BTN, NOTEXT,
-            on and [[\c&H101010&]] or MENU_FG, b.text)
+            on and [[\c&H101010&]] or MENU_FG, btext)
         art_btn[#art_btn + 1] = { tab = b.key, x0 = bx, y0 = btn_y, x1 = bx + tw, y1 = btn_y + btn_h }
         bx = bx + tw + W * 0.012
     end
@@ -991,7 +1049,11 @@ local function art_redraw()
         local mp_pos = mp.get_property_native("mouse-pos") or {}
         local mx, my = mp_pos.x or -1, mp_pos.y or -1
         local mhover = mp_pos.hover ~= false   -- 移出窗口后 x/y 仍留着旧值，必须看 hover
+        -- 行高亮条本来就比文字左扩 0.008W（≈10px），封面优先会正好压进封面 → 夹住不让过封面右边界。
         local hx0 = RX - W * 0.008
+        if art_has_cover and cover_w and cover_w > 0 then
+            hx0 = math.max(hx0, ART_LEFT + cover_w + 4)
+        end
         for slot = 1, rows do
             local index = first + slot
             local e = pl[index]

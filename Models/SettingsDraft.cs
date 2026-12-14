@@ -1182,6 +1182,7 @@ public sealed class SettingsDraft : ObservableObject
         HdrSdrOptions = HdrSdrLabels; HdrSdrCustom = false; HdrSdrIndex = 0;
         VideoLevelsOptions = LevelsLabels; VideoLevelsCustom = false; VideoLevelsIndex = 0;
         OnlyFullscreen = false;
+        // 出厂：窗口可自由拉伸（锁比例默认关，与 1.2.1 之前一致）。
         KeepWindowAspect = false;
         SnapWindow = false;
         RtxVsr = true; RtxHdr = true; RtxVsrLimitIndex = 2; RtxHdrPeakIndex = 3;
