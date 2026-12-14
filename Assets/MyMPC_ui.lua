@@ -348,7 +348,7 @@ end
 local function art_zoom()
     return math.log(artwork_width() / o.music_h, 2)
 end
-local ART_PAN  = -0.42   -- 未加宽基准窗的封面左移量（相对视频显示宽度）；加宽后由 art_pan() 补偿
+local ART_PAN  = -0.42   -- 比例 pan 兜底值（全屏 / 拿不到窗口尺寸时用）；窗口态由 art_pan() 按 ART_LEFT 重算
 
 -- 列表鼠标交互（滚轮滚动 / 点击跳转 / hover 淡底），2026-12-13 新增
 -- 关键约束（input.c MP_KEY_DEPENDS_ON_MOUSE_POS 只含点击与鼠标移动）：
@@ -644,22 +644,91 @@ local art_should = music_should   -- file-loaded 里还有一处旧引用
 
 -- 封面定位：开=居中基准 + pan 左移到「左边留一点空隙」；关=还原默认。
 -- 不用 align-x=-1 贴死：那样 pan 被覆盖、封面贴窗口左边缘没有空隙。
--- 1.2.1：video-pan-x 的单位是「视频显示宽度」的比例（不是像素），
--- 加宽后封面会随着窗口中心右移 ΔW/2，把右侧歌词/列表压住（截图实测 1500 与 2560 都中招）。
--- 基准宽度 = music_rx / 0.60（music_rx 写死在未加宽的 60%），把多出来的半幅宽度从 pan 里扣掉，
--- 封面就回到未加宽时的绝对像素位置，右侧内容照旧从 music_rx 起，两者不再重叠。
-local function art_pan()
-    local base_w = (o.music_rx or 0) > 0 and o.music_rx / 0.60 or 1300
-    local extra = math.max(0, (o.music_w or base_w) - base_w)
-    local cover_w = artwork_width()
-    if extra <= 0 or cover_w <= 0 then return ART_PAN end
-    return ART_PAN - extra / (2 * cover_w)
+--
+-- 1.2.2：pan 的基准必须是「当前窗口宽度」，不是配置里的 music_w。
+--   mpv 的 dst 位置算法（video/out/aspect.c:90 src_dst_split_scaling）：
+--       dst_start = (W - scaled_w) * align + pan * scaled_w
+--   即封面中心 = W/2 + pan*scaled_w —— pan 的单位是「缩放后的封面宽度」，
+--   窗口一变宽，同样的 pan 就让封面中心跟着右移 ΔW/2。
+--   本机实测（1500×1500 内嵌封面、1300×700 卡片、pan 恒 -0.42）：
+--     W=1300 → ml 96 / 中心 397；W=1900 → ml 396 / 中心 697；W=2560 → ml 726 / 中心 1027。
+--   1.2.1 的补偿量用 music_w 推，用户手动拖宽窗口时 music_w 没变，补偿恒为 0
+--   → 封面照样往右跑，把右侧歌词/列表压住（这次截图就是这个）。
+--   改法：每次 redraw 按实测 W/H 重算 pan，把封面左边界钉在固定的 ART_LEFT 像素：
+--       anchor_cx = ART_LEFT + 设计封面宽/2
+--       pan       = (anchor_cx - W/2) / 当前实际封面宽
+--   「当前实际封面宽」按 keepaspect 的 fit 实时算（min(W/dw, H/dh) * 2^zoom），
+--   这样手动改高度（封面跟着变大变小）时封面中心仍停在同一像素，不会左右漂。
+--   全屏不钉：全屏宽度远大于卡片，钉死会把封面推到窗口外，保持原来的比例 pan。
+local art_pan_applied = 0
+local ART_LEFT = 64      -- 封面左边界目标像素（用户指定，2026-12-14 23:26；原 96 偏宽）
+
+-- 未加宽基准窗宽：music_rx 写死在基准窗的 60%
+local function art_base_w()
+    return (o.music_rx or 0) > 0 and o.music_rx / 0.60 or 1300
 end
+
+-- 右侧内容起点（与 art_redraw 里同一套算式）：窗口比基准窄时按 75% 收
+local function art_rx(W)
+    return math.min(W * 0.75, (o.music_rx and o.music_rx > 0) and o.music_rx or W * 0.60)
+end
+
+-- 缩放后的封面实际宽度（像素）：等比装进窗口（keepaspect）后再乘 2^zoom
+local function scaled_cover_w(W, H)
+    local vp = mp.get_property_native("video-params") or {}
+    local dw = vp.dw or vp.w or 0
+    local dh = vp.dh or vp.h or 0
+    if not W or W <= 0 or not H or H <= 0 or dw <= 0 or dh <= 0 then
+        return artwork_width()
+    end
+    local cw = dw * math.min(W / dw, H / dh) * 2 ^ art_zoom()
+    return cw > 0 and cw or artwork_width()
+end
+
+-- 封面中心的目标像素：左边界固定在 ART_LEFT，与当前窗口宽度无关
+local function art_anchor_cx()
+    return ART_LEFT + artwork_width() / 2
+end
+
+local function art_pan(W, H)
+    local cover_w = scaled_cover_w(W, H)
+    if cover_w <= 0 then return ART_PAN end
+    if mp.get_property_native("fullscreen") then return ART_PAN end
+    local w = (W and W > 0) and W or art_base_w()
+    local pan = (art_anchor_cx() - w / 2) / cover_w
+    -- 兜底（本机实测 1300×900 会把封面撑到 825 压住右侧文字）：
+    -- 封面右边界不进音乐区（art_rx - 8），左边界也不许整块跑出窗口。
+    -- 两个约束互斥时（封面比左栏还宽）不做夹取，宁可让它按原比例摆。
+    local left = (w - cover_w) / 2 + pan * cover_w
+    local max_left = art_rx(w) - cover_w - 8
+    if max_left > 4 then
+        if left > max_left then left = max_left
+        elseif left < 4 then left = 4 end
+        pan = (left - (w - cover_w) / 2) / cover_w
+    end
+    return pan
+end
+
+-- 只在数值真的变了才写属性：redraw 每 0.15s 一次，反复写会白刷 VO
+local function art_pin(W, H)
+    local dim = (W and H and W > 0 and H > 0) and { w = W, h = H }
+        or (mp.get_property_native("osd-dimensions") or {})
+    local want = art_pan(dim.w, dim.h)
+    if math.abs(want - art_pan_applied) < 1e-4 then return end
+    art_pan_applied = want
+    mp.set_property_number("video-pan-x", want)
+end
+
 local function art_position(on)
     mp.set_property("video-align-x", "0")
     mp.set_property("video-align-y", "0")
     mp.set_property_number("video-zoom", on and art_zoom() or 0)
-    mp.set_property_number("video-pan-x", on and art_pan() or 0)
+    if on then
+        art_pin()
+    else
+        art_pan_applied = 0
+        mp.set_property_number("video-pan-x", 0)
+    end
 end
 
 -- 歌词区：当前行白色大字居中，上下各 3 行按距离渐暗。
@@ -821,13 +890,17 @@ local function art_redraw()
     local W, H = dim.w or o.music_w, dim.h or o.music_h
     if W <= 0 or H <= 0 then return end
     aov.res_x, aov.res_y = W, H
+    -- 1.2.2：封面位置每次重画都按实测窗口尺寸重新钉一次。
+    -- 手动拖宽窗口不会触发 art_decide，pan 就停在上次算的值上 → 封面随 W/2 右移。
+    -- 这里用 redraw 的 W/H 兜底（0.15s 一次 + osd-dimensions observer），拖拽过程中也跟得住。
+    if art_has_cover then art_pin(W, H) end
 
     -- 有封面（1300x700）：左封面 + 右内容（起点 60%）。
     -- 无封面（1200x450 紧凑页）：不画左半占位块，内容整体左移、用满窗口宽度；
     -- 但高度只有 450，OSC 底栏占底部约 180px 且不自动让位，所以所有元素必须压在 ~0.59H 以内。
     local compact = not art_has_cover
     -- 1.2.1：右侧内容起点固定在「未加宽」时的像素位置；加宽只扩右边，封面与左侧不动。
-    local rx = math.min(W * 0.75, (o.music_rx and o.music_rx > 0) and o.music_rx or W * 0.60)
+    local rx = art_rx(W)
     local RX = art_has_cover and rx or (W * 0.035)
     local RW = W - RX - W * 0.03        -- 可用宽度
     local title  = mp.get_property("media-title") or "(no title)"
