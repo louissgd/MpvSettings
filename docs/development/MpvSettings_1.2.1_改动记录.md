@@ -145,3 +145,19 @@
 - **同步**：`12.mpv\mpv.exe` 与 `MyMPC\MediaPlayer\mpv\mpv.exe` 均 `98b12b6a…`；生产配置冒烟测试无报错（`mpv v0.42.0-275-g55de5f162`，built 22:05:46）。
 - **固化**：`apply-mpv-patches.sh` 第 8 条（判据 `grep -q "MyMPC shuffle-next"`）、`build.sh` §3.6 加守门（缺失即 `exit 1`）、`REBUILD-GUIDE.md` 新增 §4.8 / §13.4 并把参数改成「必打 3 + 条件 2」。
 - **未改**：OSC 随机图标的 tooltip 仍是「随机播放：随机顺序循环，不关闭播放器」，语义仍然成立，没有为一行文案重发 MpvSettings.exe。
+
+## 10. 22:20~22:30 提交 / tag / Release（按用户要求补做）
+
+- **提交**：`c7bfb11` 1.2.1：播放模式四态下拉、纯音频卡片合并与窗口档位、说明精简（13 个文件，+347/−111；新增 `Services/DisplayInfo.cs`、`docs/development/MpvSettings_1.2.1_改动记录.md`）。
+- **tag**：`v1.2.1`（附注 tag，msg `1.2.1`），与 `main` 一起推送；远端 `refs/tags/v1.2.1` = `b62d4bbe…`。
+- **Release**：https://github.com/louissgd/MpvSettings/releases/tag/v1.2.1 ，正文取自 `_release_1.2.1.md`，资产只有 `MpvSettings.exe`（778,966 B / md5 `15b4d6b39f425c0021401d8aaf60c6ea`）。下载回读校验：字节数与 md5 均与本地 `publish/` 产物一致。
+- **检查清单**（`docs/发布说明.md`）：
+  1. `csproj` 1.2.1 / `v1.2.1` / 本记录三处一致 ✓
+  2. `dotnet build -c Release` 0 错误（21:40 那次，之后只有文档改动，源码 mtime 均早于 EXE）✓
+  3. 三处 EXE 同哈希 `15b4d6b3…`（`publish/`、`12.mpv`、`MediaPlayer/mpv`）✓
+  4. `--default` 临时目录退出码 0，写出的脚本含 `osc-title-top` 修复 ✓
+  5. 用户文档（`docs/功能说明.md` / `README.md`）已随本次提交同步 ✓
+  6. 本记录已脱敏（无本机绝对路径、无测试片名）✓
+  7. Release 正文的整包网盘链接未动，附件只有单 EXE ✓
+- **本次没随 Release 的**：随机播放的内核补丁（`shuffle-next.patch`，见第 9 节）在 `mpv.exe` 里，不在本仓库资产内，随下一次 MyMPC 整包发布；本机两处播放器目录已换新内核（`98b12b6a…`）。
+- **回滚**：`git revert c7bfb11`；Release 与 tag 在网页端删除即可，资产无其他依赖。
