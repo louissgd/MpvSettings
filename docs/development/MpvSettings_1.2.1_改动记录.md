@@ -1,0 +1,147 @@
+# MpvSettings 1.2.1 改动记录（本机开发版）
+
+> 1.2.1 是「说明精简 + 播放/纯音频窗口语义升级」：单曲循环开关改成四态播放模式，
+> 纯音频有封面合并成一张卡，恢复 1.2.0 删掉的两个封面开关，并给音乐卡片增加
+> 加宽与大小档位。本轮当日先只做改码、编译、三处 EXE 同步与 `--default` 验证；22:2x 按用户要求补做提交 / tag / Release，见第 10 节。
+
+---
+
+## 0. 起因与边界
+
+- 用户给出一整份「精简说明 / 功能变更」清单，要求界面文案按新口径重写；
+- 交付范围：改码 + 编译 + 同步三处 EXE + `--default` 验证，**不 commit / push / tag / Release**；
+- 版本号：用户指定 **1.2.1**（不是建议的 1.3.0）；
+- 「本播放器支持自动切换 Windows HDR 开关」放在 NVIDIA RTX 视频增强卡，替换删掉的检测值行；
+- 1.1.5 临时配置目录 `某 1.1.5 临时配置目录` 只读参考，用完删除。
+
+## 1. 说明精简
+
+| 位置 | 新口径 |
+|---|---|
+| 同目录播放列表 | 双击视频按文件名相关性加入，只含视频；双击音频自动加入同目录所有音频，只含音频 |
+| 使用改版 OSC | 魔改 ModernX 控制条并隐藏标题栏，带窗口置顶按钮，默认开启 |
+| 显示更多信息 | 在改版 OSC 空白处显示更多播放文件信息，不够显示时自动隐藏；用改版 OSC 时默认开启 |
+| 无封面紧凑音乐页 | 无封面时只显示歌词和列表；无歌词只显示标题和一个假频谱动画 |
+| 播放完成后关闭播放器 | 默认打开，只在顺序播放时生效 |
+| HDR 模式 | 直通显示器 / HDR 转 SDR（SDR 屏默认且不可更改）/ SDR→HDR 原生逆映射（HDR 屏增强模式，兼容直通，与 RTX Video HDR 互斥） |
+| RTX VSR / RTX VIDEO HDR | N 卡专属；前者需 NVIDIA App 开启，后者还需 Windows HDR 开；都默认开，互斥关系不变 |
+| BassMax 音效开关 | 补托盘说明：左键单击显示主界面，右键单击快速切换开关 |
+| 删除的条目 | 超分辨率当前状态、RTX Video HDR 当前状态、NVIDIA App/Windows 检测值、运行前提、吸附屏幕边缘说明、BassMax 参数状态、BassMax 生效时机 |
+
+## 2. 四态播放模式
+
+`单曲循环` 布尔开关 → `播放模式` 四态下拉，默认单曲循环。与 `Assets/osc.lua` 的循环按钮同一套语义：
+
+| 索引 | 模式 | `loop-file` | `loop-playlist` | `shuffle` |
+|---|---|---|---|---|
+| 0 | 单曲循环（默认） | inf | no | no |
+| 1 | 列表循环 | no | inf | no |
+| 2 | 随机播放 | no | inf | yes |
+| 3 | 顺序播放 | no | no | no |
+
+- `idle` **不随循环模式变**，仍只按「播完关闭」开关写 `once` / `yes`。
+  实测：单曲 / 列表 / 随机三态下 0.5s 短片跑满 8s 未退出（码 124），循环不结束 → mpv 不进入 idle → `idle=once` 自动忽略；顺序播放 0.67s 正常退出（码 0）。
+- OSC 顺序按钮读 `script-opts/osc.conf: close_after_play`，不再把用户关掉的开关硬改回 `once`。
+- **加宽时封面不跟着右移**（20:32 实测修复）：`video-pan-x` 的单位是「视频显示宽度」的比例而非像素，窗口从 1300→1500 / 2200→2560 加宽后封面中心随窗口右移 ΔW/2，把右侧固定在 `music_rx`（780 / 1320）的歌词压住。`art_pan()` 用 `music_rx/0.60` 反推未加宽基准宽，按 `-extra/(2*cover_w)` 把 pan 多让出的半幅补回去，封面绝对位置与未加宽时一致。
+- 老配置只有 `loop-file`：反推时 `inf`→单曲，`shuffle=yes`+`loop-playlist=inf`→随机，`loop-playlist=inf`→列表，其余→顺序。
+
+## 3. 纯音频卡片合并与窗口尺寸
+
+- 两张卡（`纯音频封面` / `无封面音频`）合成一张 `纯音频`；
+  删除「默认显示封面」与两处「配置接入状态」。
+- `有封面` 二选一：`使用简约音乐卡片（默认）` / `只显示封面`，写 `script-opts/MyMPC.conf: cover_mode=card|cover`。
+- 恢复 1.2.0 删除的 `CoverOriginal` / `CoverMax`，只在「只显示封面」下生效：
+  `cover-art.conf` 重写回 `autofit-larger=<上限>x<上限>`（400–1600，按 100 取整；越界拦截）。
+  该模式不写 `geometry`——两者共存时 geometry 恒胜出。
+- 音乐卡片尺寸：
+
+| 档位 | 基础 | 加宽后 |
+|---|---|---|
+| 默认 | 1300×700 | 1500×700（+200，兼容 1600×900） |
+| 大 | 2200×1200 | 2560×1200（+360，封面约 1100×1100） |
+
+- 加宽只向右扩：C# 写 `music_rx = 未加宽基准宽 × 0.60`，Lua 把右侧内容起点固定在该像素，
+  封面与左侧区域不动。
+- `大` 档由 `Services/DisplayInfo.cs` 用 `EnumDisplayMonitors` + `GetMonitorInfo` 检测主屏物理像素，
+  低于 2560×1440 时下拉置灰、草稿强制回退默认档（不写盘）。
+- Lua 侧：`music_should()` 在 cover 模式直接返回 false，`decide()` 不叠信息窗，
+  `size_guard()` 不把封面窗当视频窗清 geometry；`art_zoom()` 按 `music_h` 反算，
+  大档封面约 1100 高；`keep_window_size` 的特征尺寸过滤改用 `music_w/music_h`。
+- 无封面紧凑窗**沿用 1.2.0 原版**（时间码 / 曲目 / 进度条 / 右上柱形装饰）；用户给的「无歌词只显示标题和一个假频谱动画」只是设置页的文字说明，描述突出内容，不是界面改动，故不改代码。
+
+## 4. 文件清单
+
+| 文件 | 改动 |
+|---|---|
+| `Models/SettingsDraft.cs` | 新增 `LoopModeIndex` / `CoverModeIndex` / `WidenMusicPanel` / `MusicSizeIndex` / `MusicSizeInteractive`，恢复 `CoverOriginal` / `CoverMax`；反推、默认值、`DeriveLoopMode` / `SnapCover` |
+| `Models/WritePlan.cs` | `ManagedProps` 用 `LoopModeIndex` 替掉 `LoopFile`，登记 5 个新属性 |
+| `Services/WritePlanBuilder.cs` | 三键循环写盘、idle 语义、封面整文件二选一、`MusicSizeFor()`、MyMPC.conf 新键、OSC `close_after_play` |
+| `Services/DisplayInfo.cs` | 新增：主屏物理分辨率检测，供「大」档置灰 |
+| `Views/PlaybackView.xaml` | 播放模式下拉、说明精简、纯音频合并卡、尺寸选项 |
+| `Views/VideoView.xaml` | HDR/RTX 说明精简，删 4 个状态条目，加 Windows HDR 自动切换说明，吸附说明删除 |
+| `Views/AudioView.xaml` | 托盘说明，删 2 个状态条目 |
+| `Assets/osc.lua` | `close_after_play` 选项 + 顺序按钮按它决定 idle |
+| `Assets/MyMPC_ui.lua` | 新选项、cover 模式、尺寸/加宽/RX/zoom（无封面界面未动） |
+| `MpvSettings.csproj` | 版本 1.2.0 → 1.2.1 |
+| `README.md` / `docs/功能说明.md` | 功能表与配置键说明同步 |
+| `MyMPC_x64.iss` | 组件描述「MPV 简单设置 1.2.1」（GBK 字节替换，未整文件转码） |
+
+## 5. 验证
+
+- `dotnet build -c Release`：0 警告 / 0 错误。
+- 用本机 mpv 以 `--no-config --vo=null --ao=null --frames=1` 分别加载两份 Lua：无语法错误。
+- `dotnet publish` EXE：778,966 B / md5 `2f2f8eca71bbcedfa314fb4c7b7663f9` / `ProductVersion=1.2.1+7fa398387bb1a2d0bb615fb170a651d34550ead2`。
+- 三处 EXE md5 一致：`publish/`、`12.mpv/`、`MediaPlayer/mpv/`；旧 EXE 备份 `_exe_backup_20261214-201506`（旧 md5 `193da0b596082ca1c976f5a5d71c1978`）；本轮实测后又按 idle 结论回退重发一次，三处 EXE 均已更新为最终 md5。
+- `--default`：临时配置目录退出码 0，`mpv.conf` 写 `loop-file=inf` / `loop-playlist=no` / `shuffle=no` / `idle=once`（默认单曲 + 播完关闭开；`once` 在单曲循环下被 mpv 忽略），`MyMPC.conf` 17 行含 `cover_mode=card` / `music_w=1300` / `music_h=700` / `music_rx=780` / `music_widen=no`，`osc.conf` 含 `close_after_play=yes`；生产 `mpv.conf` md5 `97b94c19…` 未变。临时目录已删除；用户指定的 1.1.5 参考目录 `某 1.1.5 临时配置目录` 经用户确认后已移入回收站。
+
+## 6. 未做（按用户边界）
+
+- 不 commit / push / tag / Release（22:2x 已按用户要求补做，见第 10 节）。
+- 不改生产 `portable_config`；`--default` 只在临时配置目录跑。
+- 本机真实播放（音乐页 / 大档位 / HDR）留给用户实测。
+
+## 7. 20:32 加宽封面补偿补发
+
+- `Assets/MyMPC_ui.lua` 新增 `artwork_width()` / `art_pan()`，`art_position()` 改用 `art_pan()`；mpv `--no-config --vo=null --frames=1` 加载无语法错误。
+- 生产配置 `MediaPlayer/mpv/portable_config/scripts/MyMPC_ui.lua` 已同步为同版（md5 `44bfdb3ac9198edaebb91bfb7991bda6`，1921 行 CRLF，与源码及 `--default` 输出一致）；diff 确认除本轮的尺寸 / cover 模式 / art_pan 改动外无手工改动被覆盖。`12.mpv/portable_config` 仍是 1.2.0 结构，未动。
+- 三处 EXE 重发 md5 `2f2f8eca71bbcedfa314fb4c7b7663f9`（778,966 B）；`--default` 退出码 0，写回脚本内容一致（换行 LF vs CRLF 导致 md5 不同，属项目既有行为），生产 `mpv.conf` md5 `97b94c19…` 未变。
+- 20:44 按用户更正回退（EXE 最终 md5 `bcf2e5c833c54e06633d567777be8e55`，脚本 `44bfdb3a…`）：删掉 `redraw()` 里的假频谱分支与配套的前置 `lyric` 声明，无封面无歌词恢复 1.2.0 的紧凑信息窗；XAML 文案按用户原话保留，尺寸 / cover 模式 / `art_pan()` 补偿不动。
+- 20:51~21:04 循环模式按钮（顺序图标按用户指定用 E8FD 列表）由两个汉字（单曲/循环/随机/顺序）换成 **Segoe Fluent Icons 单字符图标**：单曲 `U+E8ED`（↻ 带1）、列表循环 `U+E8EE`（双箭头环）、随机 `U+E8B1`（交叉箭头）、顺序 `U+E8FD`（列表）。系统字体现成、与置顶图钉同一套；`osc.lua` 新增 `LoopIcon` 样式（Arial 18 → Segoe 22）与 `loop_mode_icons` 字节表（Lua 5.2 无 utf8.char，用 `\238\163\173` 这类 UTF-8 十进制转义）。tooltip 仍显示四态中文说明。EXE 最终 md5 `2f2f8eca71bbcedfa314fb4c7b7663f9`，生产 `scripts/osc.lua` 已同步（源码 md5 `a414267a…`）。
+
+## 8. 21:06~21:40 OSC 循环按钮点不动（有封面 + 播放列表）
+
+- **现象**：只有「有封面 + 播放列表 tab」（默认 1300×700 与大 2200×1200）点循环图标没反应；点上去实际会跳到某首歌，落在尾部空行则完全无动作。有封面 + 歌词 tab、无封面、视频都正常。
+- **根因**：`MyMPC_ui.lua` 的列表覆盖层把「可交互矩形」`art_rect` 一路设到 `y0 + 6×row_h`（窗口 83% 高），并在 `art_sec_update()` 里每 0.15s 重新 `enable_key_bindings` 把自己压到活动段栈顶。这块热区正好盖住 OSC 标题行的循环/列表按钮（`refY-136`），`mbtn_left` 先被 `mympc-artlist` 段吃掉；`art_click()` 命中列表行就跳歌，命中 `ART_TAIL` 空行则什么都不做。歌词 tab 只把 `rect` 限在两个胶囊按钮上（`y0..y0+btn_h`），无封面只 2 行，所以都不越界。
+- **修法**：不猜坐标，让 OSC 自己发布。
+  - `Assets/osc.lua`：`layouts()` 末尾把标题行上沿换算成 osd 像素写 `user-data/osc-title-top`（`(refY-136-13)*oh/playresy - 6`，留 6px 给 tooltip）。
+  - `Assets/MyMPC_ui.lua`：`art_redraw()` 写 `art_rect` 前读该值，`rect.y1 = math.min(rect.y1, osc_top)`。列表绘制与滚轮范围不变，只裁热区下沿。
+- **验证**（真实文件 `真实带封面的 ALAC 音频`，强制列表 tab，`process_event` 走完整 down/up）：
+  - 1300×700：裁前 `art_rect` 到 y=578，裁后 549；点击前 `idx=1 / loop-file=inf` → 点击后 `idx=2 / loop-file=no / loop-playlist=inf`。
+  - 1500×700 加宽、2200×1200 大、2560×1200 大+加宽：四种尺寸均同样从单曲切到列表循环，`osc-title-top` 分别为 549 / 945。
+- **同步**：`Assets/osc.lua` md5 `9e327805411d8d0c9b22970eaa02267c`、`Assets/MyMPC_ui.lua` md5 `f42c455b2c2154980a7ad8bf31e14470`，两处生产 `portable_config/scripts/` 同哈希。
+- **产物**：`dotnet build -c Release` 0 警告 0 错误；`dotnet publish` EXE 778,966 B / md5 `15b4d6b39f425c0021401d8aaf60c6ea`，三处 EXE 已同步。`--default` 临时目录退出码 0，写出的 `scripts/osc.lua` / `MyMPC_ui.lua` 各含 1 处 `osc-title-top`；用写盘后的配置再跑一次点击验证仍 `idx 1→2`。
+
+## 9. 21:52~22:15 mpv 第 8 补丁：随机播放从「洗一次牌」改成「每首重新随机」
+
+- **现象**（用户实测）：OSC 切到「随机播放」后，一轮之内跟列表循环没区别，只有播完一整轮、列表被重排时才看得出是随机的。
+- **根因**（mpv `55de5f162`）：`--shuffle` 是「洗一次牌 → 按这条固定序列走完一轮 → 绕回开头时再洗」。
+  - `loadfile.c:1182` `prepare_playlist()`：`if (opts->shuffle) playlist_shuffle(pl);`（加载时洗一次）；
+  - `common/playlist.c:179` `playlist_shuffle()`：Fisher–Yates，`mp_rand_seed(0)`（0 = 真随机字节，不是固定种子）；
+  - `loadfile.c:2251` `mp_next_file()`：首行 `playlist_get_next(pl, +1)`，前进纯线性，与 shuffle 无关；
+  - `loadfile.c:2254-2261`：只有 `next == NULL` 且 `loop_times != 1` 时才 `playlist_shuffle()` 并取 `entries[0]`。
+  - 附带毛病：绕回时当前项也被一起洗，若刚播完那首落到 0 号位就会立刻重播（1/N）。
+- **做法**：新增第 8 个源码补丁 `packages/shuffle-next.patch`（`player/loadfile.c` +84/−1）：
+  - `mp_shuffle_pick_next()`：每次前进现掷骰子，排除当前项、排除 `init_failed`（`force` 放行）、跳过 `current_was_replaced`（m3u/目录展开的子列表要先重播），32 次不成退回线性；
+  - `shuf_history[64]` 只存 entry id 不存指针（entry 删了查不到自动跳过，不悬垂），前进时 push、`direction < 0` 时 pop → **「上一首」回到上一次实际播放的那首**；
+  - 生效条件 `direction > 0 && shuffle && loop_times < 0`，只在 `loop-playlist=inf/force` 下接管；有限次 `loop-playlist=N` 仍走上游（随机跳不绕回，轮次计数会死循环）；
+  - **不打乱数组**：`playlist-pos` 只跳号，音乐页列表顺序不变（否则行会乱跳、`art_hit` 点击目标漂移）。
+- **为什么不放 Lua**：无竞态的 Lua 方案只有 `playlist-move` 把下一首挪到当前位置后面，但音乐页直接读 `playlist` 画行，顺序每首变一次。
+- **验证**（8 个 0.4s wav，`--ao=null`）：
+  - 旧 exe：`05 07 06 03 01 02 04 08` / `07 01 08 02 04 05 03 06` … 每 8 个一轮，轮间重排；
+  - 新 exe：1794 次采样，01–08 频次 209~244（期望 224），**相邻重复 0 次**；
+  - 单文件 + inf 正常循环；2 首严格交替；8 首 + `loop-playlist=no` 正好 8 首后退出码 0；顺序模式 `01…08` 不变；
+  - 历史：播 `06 07 04 06 01` → prev → `06` → prev → `04`，与播放历史一致。
+- **产物**：`build.sh` 2m02s，EXE **99,826,717 B / md5 `98b12b6a19094221bce832eaf374fcf9`**（产物在嵌套层 `build64/mpv-x86_64-v3-20261214-git-55de5f1627/mpv-x86_64-v3-20261214/mpv.exe`，外层同名文件是 22:00 的旧件）。旧版 `09738bab…` 备份在 构建目录 `_bak_mpv_old_20261214\`。
+- **同步**：`12.mpv\mpv.exe` 与 `MyMPC\MediaPlayer\mpv\mpv.exe` 均 `98b12b6a…`；生产配置冒烟测试无报错（`mpv v0.42.0-275-g55de5f162`，built 22:05:46）。
+- **固化**：`apply-mpv-patches.sh` 第 8 条（判据 `grep -q "MyMPC shuffle-next"`）、`build.sh` §3.6 加守门（缺失即 `exit 1`）、`REBUILD-GUIDE.md` 新增 §4.8 / §13.4 并把参数改成「必打 3 + 条件 2」。
+- **未改**：OSC 随机图标的 tooltip 仍是「随机播放：随机顺序循环，不关闭播放器」，语义仍然成立，没有为一行文案重发 MpvSettings.exe。

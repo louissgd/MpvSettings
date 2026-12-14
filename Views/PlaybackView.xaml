@@ -15,10 +15,12 @@
                 <controls:OptionRow Title="反交错" Description="对隔行扫描的片源生效">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Deinterlace, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="单曲循环" Description="与快速设置里的「单曲循环」是同一个开关">
-                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding LoopFile, Mode=TwoWay}" />
+                <controls:OptionRow Title="播放模式" Description="默认单曲循环，与改版 OSC 上的循环按钮是同一套状态">
+                    <ComboBox Style="{StaticResource DarkComboBox}"
+                              ItemsSource="{Binding LoopModeOptions}"
+                              SelectedIndex="{Binding LoopModeIndex, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="同目录播放列表" Description="默认开启。双击单个媒体文件时，自动把同目录里同一部作品的文件加入播放列表：按文件名判相关性，剥掉 (PAL)、1080p、DDP5.1 这类发布标记与年份，再从 S01E02 / 第3集 处切断，剧名核心相同才收，效果接近 PotPlayer；同目录的其它作品、子文件夹、图片、压缩包不会混入。单曲循环开着时只在当前文件循环、列表不推进；关掉后播完自动接下一集，末集播完再按「播放完成后关闭播放器」处理">
+                <controls:OptionRow Title="同目录播放列表" Description="双击视频按文件名相关性加入，只含视频；双击音频自动加入同目录所有音频，只含音频">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AutoPlaylist, Mode=TwoWay}" />
                 </controls:OptionRow>
                 <controls:OptionRow Title="保留播放进度" Description="下次打开同一个文件时从上次的位置继续播放">
@@ -43,10 +45,10 @@
                 <controls:OptionRow Title="切集时沿用当前窗口大小" Description="默认关闭，每集按新视频尺寸重新开窗。开启后手动拖过的窗口尺寸在下一集/上一集时保留，不再按新视频的 100% 重开；首次打开文件仍按视频尺寸开窗。改动需重启播放器生效">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding KeepWindowSize, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="使用改版 OSC" Description="默认开启。改版使用 ModernX 控制条：音轨/字幕显示「音频」/「字幕」，信息按钮打开右键菜单里的「媒体属性」；开启时同时隐藏系统标题栏（窗口的置顶/最小化/最大化/关闭移到右上角，由上往下渐隐的黑底衬托）。关闭则还原标题栏、删除改版脚本，回到 mpv 原生控制条（原生样式只把左下角三横线按钮改成打开本设置程序，其余不动）。改动需重启播放器生效">
+                <controls:OptionRow Title="使用改版 OSC" Description="改版使用 魔改 ModernX 控制条并隐藏标题栏，带窗口置顶按钮，默认开启">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding CustomOsc, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="显示更多信息" Description="默认开启。在「音频」/「字幕」与 H/W 右侧用浅黄小字显示：视频编码、分辨率、帧率、音频编码、声道 原始→输出（如 AAC 6→2）。按窗口可用宽度自动分档：放不下时逐级精简并在末尾补「…」，鼠标悬停可看短版全量参数与当前硬解方式；4:3 等窄窗口至少保留「分辨率 + …」，再窄才整行隐藏。仅在「使用改版 OSC」开启时有效，改动需重启播放器生效">
+                <controls:OptionRow Title="显示更多信息" Description="在改版 OSC 空白处显示更多播放文件信息，不够显示时自动隐藏，使用改版 OSC 时默认开启">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding OscInfo, Mode=TwoWay}" IsEnabled="{Binding CustomOsc}" />
                 </controls:OptionRow>
             </StackPanel>
@@ -79,41 +81,39 @@
             </StackPanel>
         </controls:SettingCard>
 
-        <controls:SettingCard Title="纯音频封面">
+        <controls:SettingCard Title="纯音频">
             <StackPanel>
-                <controls:OptionRow Title="默认显示封面" Description="纯音频文件带内嵌封面时自动开音乐页：左侧封面，右侧标题、音轨格式与播放列表，有歌词时显示歌词（「歌词 / 播放列表」可随时切换）。不影响正常视频播放。"
-                                    IsNote="True">
-                    <TextBlock Text="已开启 · 默认" FontSize="12" Foreground="{StaticResource WeakTextBrush}" />
-                </controls:OptionRow>
-                <controls:OptionRow Title="配置接入状态"
-                                    Description="需要相关配置就绪才能生效"
-                                    IsNote="True">
-                    <TextBlock Text="{Binding CoverConfStatus}" FontSize="12"
-                               Foreground="{StaticResource WeakTextBrush}" TextWrapping="Wrap"
-                               TextAlignment="Right" MaxWidth="360" />
-                </controls:OptionRow>
-            </StackPanel>
-        </controls:SettingCard>
-
-        <controls:SettingCard Title="无封面音频">
-            <StackPanel>
-                <controls:OptionRow Title="无封面时显示紧凑音乐页" Description="无封面纯音频开一个 1200 × 450 的紧凑窗口：标题、艺人 · 专辑、格式行与「歌词 / 播放列表」按钮，中间是歌词（上一句 / 当前句高亮 / 下一句）或可滚轮滚动、点击选曲的播放列表。没有装饰性柱形频谱、时间码与进度条，进度交给 OSC 底栏">
+                <controls:OptionRow Title="无封面时显示紧凑音乐页" Description="无封面时只显示歌词和列表；无歌词只显示标题和一个假频谱动画">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NoArtUi, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="窗口尺寸" Description="无封面音乐页固定 1200 × 450，不提供调节"
-                                    IsNote="True">
-                    <TextBlock Text="1200 × 450" FontSize="12" Foreground="{StaticResource WeakTextBrush}" />
+                <controls:OptionRow Title="有封面">
+                    <ComboBox Style="{StaticResource DarkComboBox}"
+                              ItemsSource="{Binding CoverModeOptions}"
+                              SelectedIndex="{Binding CoverModeIndex, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="空窗尺寸" Description="还没载入文件时的空白窗口固定 640 × 360，不提供调节"
-                                    IsNote="True">
-                    <TextBlock Text="640 × 360" FontSize="12" Foreground="{StaticResource WeakTextBrush}" />
+                <controls:OptionRow Title="使用简约音乐卡片时加宽播放列表和歌词"
+                                    Description="封面不动，只向右加宽；默认关"
+                                    IsEnabled="{Binding CoverModeIsCard}">
+                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding WidenMusicPanel, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="配置接入状态"
-                                    Description="关闭上面的开关后，纯音频将按播放器默认行为处理（不单独开窗口）"
-                                    IsNote="True">
-                    <TextBlock Text="{Binding NoArtConfStatus}" FontSize="12"
-                               Foreground="{StaticResource WeakTextBrush}" TextWrapping="Wrap"
-                               TextAlignment="Right" MaxWidth="360" />
+                <controls:OptionRow Title="使用简约音乐卡片增加分辨率选项"
+                                    Description="低于 2560 × 1440 的显示器上「大」置灰"
+                                    IsEnabled="{Binding CoverModeIsCard}">
+                    <ComboBox Style="{StaticResource DarkComboBox}"
+                              ItemsSource="{Binding MusicSizeOptions}"
+                              SelectedIndex="{Binding MusicSizeIndex, Mode=TwoWay}"
+                              IsEnabled="{Binding MusicSizeInteractive}" />
+                </controls:OptionRow>
+                <controls:OptionRow Title="按封面原始大小开窗" Description="只在「只显示封面」时生效；关闭则由 mpv 按封面原始尺寸自适应"
+                                    IsNote="True"
+                                    IsEnabled="{Binding CoverModeIsCover}">
+                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding CoverOriginal, Mode=TwoWay}" />
+                </controls:OptionRow>
+                <controls:OptionRow Title="封面窗口上限" Description="只在「只显示封面」且按原始大小开窗时生效，400–1600，按 100 取整"
+                                    IsEnabled="{Binding CoverModeIsCover}">
+                    <controls:ValueSlider Value="{Binding CoverMax, Mode=TwoWay}" Minimum="400" Maximum="1600"
+                                          SmallChange="100" LargeChange="200" TickFrequency="100"
+                                          Format="{}{0:0}" />
                 </controls:OptionRow>
             </StackPanel>
         </controls:SettingCard>
@@ -137,7 +137,7 @@
 
         <controls:SettingCard Title="播放行为">
             <StackPanel>
-                <controls:OptionRow Title="播放完成后关闭播放器" Description="打开（默认）：播完退出播放器进程（mpv.conf 的 idle=once），与 MPC-HC 的「播完关闭」一致，不再停在片尾黑框。关闭：播完停在片尾窗口（idle=yes）。单曲循环开着时永远走不到片尾，此开关等于不生效；有播放列表时只在末集播完生效。与 setting.exe 里的同名总开关改的是同一个键，两边互通。改动需重启播放器生效">
+                <controls:OptionRow Title="播放完成后关闭播放器" Description="默认打开，只在顺序播放时生效">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding CloseAfterPlay, Mode=TwoWay}" />
                 </controls:OptionRow>
                 <controls:OptionRow Title="允许同时运行多个播放器" Description="关闭时，双击媒体文件送入当前窗口并把它切到前台（最小化时自动恢复）；直接运行 mplayerl.exe 仍可开新窗口">

@@ -22,7 +22,7 @@
                                     IsNote="True">
                     <TextBlock Text="始终启用" FontSize="12" Foreground="{StaticResource WeakTextBrush}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="音效开关（增强 / 旁通）" Description="在所有播放器里切换音效增强 / 旁通，改完立即生效，不会改变滤镜本身">
+                <controls:OptionRow Title="音效开关（增强 / 旁通）" Description="在所有播放器里切换音效增强 / 旁通，改完立即生效，不会改变滤镜本身。系统托盘图标左键单击显示主界面，右键单击快速切换开关">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding BassMaxEnabled, Mode=TwoWay}" />
                 </controls:OptionRow>
                 <controls:OptionRow Title="音量上限 100%" Description="默认打开。音效驱动 1.0 的声音已经足够大，再叠加超过 100% 的软件音量只会削波破坏声音；关掉则回到 mpv 原生上限 130%。改动需重启播放器生效">
@@ -53,14 +53,6 @@
                         <ComboBoxItem Content="爵士乐 · 均衡（默认）" />
                         <ComboBoxItem Content="摇滚乐 · V 型" />
                     </ComboBox>
-                </controls:OptionRow>
-                <controls:OptionRow Title="参数状态" Description="音效参数需要齐全才能生效；缺项时保存会按默认值自动补齐"
-                                    IsNote="True">
-                    <TextBlock Text="{Binding BassMaxRegStatus}" FontSize="12" Foreground="{StaticResource WeakTextBrush}" />
-                </controls:OptionRow>
-                <controls:OptionRow Title="生效时机" Description="本页的音效参数改完立即生效；其余设置需要重启播放器"
-                                    IsNote="True">
-                    <TextBlock Text="音效实时 · 其余需重启" FontSize="12" Foreground="{StaticResource WeakTextBrush}" />
                 </controls:OptionRow>
             </StackPanel>
         </controls:SettingCard>

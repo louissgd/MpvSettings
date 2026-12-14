@@ -14,6 +14,9 @@
 --   osd_progress    = yes|no      底部细横线进度条（2026-11-23 新增，默认 yes；窗口/全屏都显示）
 --   fs_clock        = off|left|right  全屏系统时间（1.1.6 新增，默认 off；只认 fullscreen 属性，不读视频时间）
 --   keep_window_size= yes|no      切集沿用当前窗口大小（1.1.6 新增，默认 no；首集加载后才翻 auto-window-resize）
+--   cover_mode      = card|cover  1.2.1：card=简约音乐卡片 / cover=只显示封面（Lua 完全不叠画面）
+--   music_w/h/rx    = 像素        1.2.1：音乐卡片窗口尺寸与右侧内容起点；rx 固定，加宽只加右边
+--   music_widen     = yes|no      1.2.1：右侧加宽开关（仅记录，实际尺寸已折进 music_w）
 --   rtx_vsr         = yes|no      NVIDIA RTX 超分辨率（2026-11-18 新增，默认 yes）
 --   rtx_hdr         = yes|no      NVIDIA RTX Video HDR，SDR→HDR10（默认 yes，需 Windows HDR 开；HDR 源一律跳过）
 --   rtx_vsr_limit   = sd|720p|1080p|1440p   VSR 启用上限，阈值照抄 MPCVR 的 SetSuperRes()
@@ -45,6 +48,13 @@ local o = {
     osd_progress = true,
     fs_clock = "off",
     keep_window_size = false,
+    -- 1.2.1：纯音频有封面的呈现方式与音乐卡片窗口尺寸（由设置程序写入）。
+    -- card = 简约音乐卡片（Lua 画歌词/列表）；cover = 只显示封面（Lua 不画任何东西）。
+    cover_mode = "card",
+    music_w = 1300,
+    music_h = 700,
+    music_rx = 780,        -- 右侧内容的固定起点；加宽时这个像素不动，只加右边
+    music_widen = false,
     rtx_vsr = true,
     rtx_hdr = true,
     rtx_vsr_limit = "1080p",
@@ -280,8 +290,9 @@ local function decide()
         end
     end
     local aid = mp.get_property("aid")
-    -- 音乐页（①e：有封面 或 有歌词的纯音频）激活时不要紧凑窗，二者只留一个
-    no_art = (not has_video) and (aid ~= nil and aid ~= "no")
+    -- 「只显示封面」时画面本身就是封面，Lua 不叠任何信息窗。
+    -- 音乐页（①e：有封面 或 有歌词的纯音频）激活时同样不要紧凑窗，二者只留一个。
+    no_art = o.cover_mode ~= "cover" and (not has_video) and (aid ~= nil and aid ~= "no")
         and not (music_should and music_should())
 
     if no_art then
@@ -328,8 +339,16 @@ end
 --   · 文字一律 \bord0\shad0\blur0：黑底白字最清晰，对齐右键菜单 OSD 配色。
 -- ============================================================
 local aov, atimer, art_on = nil, nil, false
-local ART_ZOOM = -0.22   -- log2(600/700)：封面 contain 到 700 高后缩到约 600
-local ART_PAN  = -0.42   -- 封面左边缘留约 42px 空隙（1300 宽实测）
+-- 1.2.1：默认档 700 高 × 2^-0.22 ≈ 600（与 1.2.0 实测一致）；
+-- 大档位 1200 高 → 1100 封面，按窗口高度反算 zoom，别把 600 的固定像素带到 2200 窗里。
+-- artwork_width 是封面在窗口里的实际显示宽度（video-zoom 的目标像素），封面定位与 pan 补偿共用。
+local function artwork_width()
+    return o.music_h >= 1000 and 1100 or o.music_h * 0.86
+end
+local function art_zoom()
+    return math.log(artwork_width() / o.music_h, 2)
+end
+local ART_PAN  = -0.42   -- 未加宽基准窗的封面左移量（相对视频显示宽度）；加宽后由 art_pan() 补偿
 
 -- 列表鼠标交互（滚轮滚动 / 点击跳转 / hover 淡底），2026-12-13 新增
 -- 关键约束（input.c MP_KEY_DEPENDS_ON_MOUSE_POS 只含点击与鼠标移动）：
@@ -614,6 +633,8 @@ end
 
 -- 音乐页激活条件：纯音频 +（有封面 或 有歌词）
 music_should = function()
+    -- 1.2.1「只显示封面」：封面由 mpv 原生铺满窗口，Lua 不画音乐页、不摆位。
+    if o.cover_mode == "cover" then return false end
     if not o.no_art_ui then return false end
     local has_cover, has_real_video, has_audio = scan_tracks()
     if has_real_video or not has_audio then return false end
@@ -623,11 +644,22 @@ local art_should = music_should   -- file-loaded 里还有一处旧引用
 
 -- 封面定位：开=居中基准 + pan 左移到「左边留一点空隙」；关=还原默认。
 -- 不用 align-x=-1 贴死：那样 pan 被覆盖、封面贴窗口左边缘没有空隙。
+-- 1.2.1：video-pan-x 的单位是「视频显示宽度」的比例（不是像素），
+-- 加宽后封面会随着窗口中心右移 ΔW/2，把右侧歌词/列表压住（截图实测 1500 与 2560 都中招）。
+-- 基准宽度 = music_rx / 0.60（music_rx 写死在未加宽的 60%），把多出来的半幅宽度从 pan 里扣掉，
+-- 封面就回到未加宽时的绝对像素位置，右侧内容照旧从 music_rx 起，两者不再重叠。
+local function art_pan()
+    local base_w = (o.music_rx or 0) > 0 and o.music_rx / 0.60 or 1300
+    local extra = math.max(0, (o.music_w or base_w) - base_w)
+    local cover_w = artwork_width()
+    if extra <= 0 or cover_w <= 0 then return ART_PAN end
+    return ART_PAN - extra / (2 * cover_w)
+end
 local function art_position(on)
     mp.set_property("video-align-x", "0")
     mp.set_property("video-align-y", "0")
-    mp.set_property_number("video-zoom", on and ART_ZOOM or 0)
-    mp.set_property_number("video-pan-x", on and ART_PAN or 0)
+    mp.set_property_number("video-zoom", on and art_zoom() or 0)
+    mp.set_property_number("video-pan-x", on and art_pan() or 0)
 end
 
 -- 歌词区：当前行白色大字居中，上下各 3 行按距离渐暗。
@@ -786,7 +818,7 @@ end
 local function art_redraw()
     if not art_on or not aov then return end
     local dim = mp.get_property_native("osd-dimensions") or {}
-    local W, H = dim.w or 1300, dim.h or 700
+    local W, H = dim.w or o.music_w, dim.h or o.music_h
     if W <= 0 or H <= 0 then return end
     aov.res_x, aov.res_y = W, H
 
@@ -794,7 +826,9 @@ local function art_redraw()
     -- 无封面（1200x450 紧凑页）：不画左半占位块，内容整体左移、用满窗口宽度；
     -- 但高度只有 450，OSC 底栏占底部约 180px 且不自动让位，所以所有元素必须压在 ~0.59H 以内。
     local compact = not art_has_cover
-    local RX = art_has_cover and (W * 0.60) or (W * 0.035)
+    -- 1.2.1：右侧内容起点固定在「未加宽」时的像素位置；加宽只扩右边，封面与左侧不动。
+    local rx = math.min(W * 0.75, (o.music_rx and o.music_rx > 0) and o.music_rx or W * 0.60)
+    local RX = art_has_cover and rx or (W * 0.035)
     local RW = W - RX - W * 0.03        -- 可用宽度
     local title  = mp.get_property("media-title") or "(no title)"
     local artist = mp.get_property("metadata/by-key/artist") or ""
@@ -926,6 +960,14 @@ local function art_redraw()
         rect.y1 = y0 + rows * row_h
         rect.x0 = math.min(rect.x0, hx0)
         rect.x1 = math.max(rect.x1, RX + RW)
+    end
+
+    -- 列表热区不能压住 OSC 标题行：有封面时列表能画到窗口底部，循环/列表按钮
+    -- 就在那一带，点击会被列表行抢走（落在尾部空行时完全没反应）。
+    -- OSC 每次布局会把标题行上沿（osd 像素）写到 user-data，这里据此裁剪。
+    local osc_top = mp.get_property_native('user-data/osc-title-top')
+    if type(osc_top) == 'number' and osc_top > rect.y0 then
+        rect.y1 = math.min(rect.y1, osc_top)
     end
 
     art_rect = rect
@@ -1236,11 +1278,11 @@ if o.keep_window_size then
             if d.w < 320 or d.h < 200 then return end
             -- 1200x450 是 [no-art] profile 的特征尺寸窗，同样不能当成用户尺寸记住。
             if math.abs(d.w - 1200) <= 2 and math.abs(d.h - 450) <= 2 then return end
-            -- 1300x700 是 [cover-art] profile 的特征尺寸窗（音乐页），同样不能记。
-            -- 回归教训：漏了这一条，播有封面音频时 1300x700 被当用户尺寸写进 geometry，
-            -- 切到无封面音频后 [no-art] 的 profile-restore=copy 还原成 1300x700，
-            -- 加上 restore() 再拉一次，1200x450 的无封面窗就被撑成 1300x700。
-            if math.abs(d.w - 1300) <= 2 and math.abs(d.h - 700) <= 2 then return end
+            -- 音乐卡片尺寸是 [cover-art] profile 的特征尺寸窗，同样不能记（1.2.1 起随档位/加宽变化）。
+            -- 回归教训：漏了这一条，播有封面音频时音乐页尺寸被当用户尺寸写进 geometry，
+            -- 切到无封面音频后 [no-art] 的 profile-restore=copy 把它还原回来，
+            -- 加上 restore() 再拉一次，1200x450 的无封面窗就被撑成音乐页尺寸。
+            if math.abs(d.w - o.music_w) <= 2 and math.abs(d.h - o.music_h) <= 2 then return end
             -- 判据与 cover-art.conf 的 profile-cond 同源：封面 profile 命中期间一律不记，
             -- 免得用户把音乐页拖大后被误当成"通用用户尺寸"带到别的场景。
             if mp.get_property_native("current-tracks/video/image") == true then return end
@@ -1309,9 +1351,14 @@ end
 -- ============================================================
 local function size_guard()
     if mp.get_property_native("fullscreen") then return end
+    -- 「只显示封面」时窗口由 cover-art.conf 的 autofit-larger 决定，别按视频分支清 geometry。
+    if o.cover_mode == "cover" and mp.get_property_native("current-tracks/video/image") == true then
+        last_kind = "music"
+        return
+    end
     local want_w, want_h
     if art_on and art_has_cover then
-        want_w, want_h = 1300, 700
+        want_w, want_h = o.music_w, o.music_h
         last_kind = "music"
     elseif art_on then
         -- 无封面 + 有歌词的音乐页：1200x450 紧凑单行模式。

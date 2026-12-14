@@ -210,8 +210,8 @@ public sealed class DraftBaseline
     public static readonly string[] ManagedProps =
     {
         // 页 A
-        "HwdecIndex", "HwdecCustom", "Deinterlace", "LoopFile", "AutoPlaylist", "SavePosition", "SkipDiscMenu",
-        "CloseAfterPlay",
+        "HwdecIndex", "HwdecCustom", "Deinterlace", "LoopModeIndex", "AutoPlaylist", "SavePosition", "SkipDiscMenu",
+        "CloseAfterPlay", "CoverModeIndex", "WidenMusicPanel", "MusicSizeIndex", "CoverOriginal", "CoverMax",
         "SubsMatchOsLanguage", "SubsFallbackForced", "SubAutoReload", "OsdProgress",
         "FsClock", "FsClockPosIndex", "KeepWindowSize", "SubCodepage", "SubCodepageCustom",
         "CustomOsc", "OscInfo",

@@ -50,6 +50,36 @@ public sealed class SettingsDraft : ObservableObject
     // 靠 mpv 自己把 SDR 提成 HDR；与 RTX Video HDR 互斥（同一个 SDR→HDR 位不能叠两次）。
     internal static readonly string[] HdrModeLabels =
         { "直通显示器（默认）", "HDR 转 SDR", "SDR→HDR（mpv 原生逆映射）" };
+    // 1.2.1：「单曲循环」开关升级为四态下拉，与改版 OSC 的循环模式按钮（单曲/循环/随机/顺序）同一套语义。
+    // 四态写进 mpv.conf 的 loop-file / loop-playlist / shuffle + idle（idle 由 CloseAfterPlay 单独写）：
+    //   单曲循环 = loop-file=inf；列表循环 = loop-playlist=inf；随机播放 = loop-playlist=inf + shuffle=yes；
+    //   顺序播放 = 三者全 no + idle=once（播完关闭，正好对应「播放完成后关闭播放器只在顺序播放时生效」）。
+    // 顺序索引 3 与 OSC 的第四态对齐；默认值 0=单曲循环。
+    internal static readonly string[][] LoopModes =
+    {
+        new[] { "inf", "no",  "no" },   // 单曲循环（默认）
+        new[] { "no",  "inf", "no" },   // 列表循环
+        new[] { "no",  "inf", "yes" },  // 随机播放
+        new[] { "no",  "no",  "no" },   // 顺序播放
+    };
+    internal static readonly string[] LoopModeLabels =
+        { "单曲循环（默认）", "列表循环", "随机播放", "顺序播放" };
+    internal static readonly string[] LoopModeKeys = { "loop-file", "loop-playlist", "shuffle" };
+
+    // 1.2.1：纯音频「有封面」二选一 + 窗口尺寸档位（见 PlaybackView「纯音频」卡）。
+    // 音乐卡片（默认）= 1.2.0 music_should 的封面音乐页，尺寸随档位/加宽变化；
+    // 只显示封面   = 1.0.8 时代的 autofit-larger 原始大小窗口，恢复 CoverOriginal / CoverMax 两开关。
+    internal static readonly string[] CoverModeLabels = { "使用简约音乐卡片（默认）", "只显示封面" };
+    internal static readonly string[] CoverModeValues = { "card", "cover" };
+    internal static readonly string[] MusicSizeLabels = { "默认（1300×700）", "大（2200×1200）" };
+    internal static readonly string[] MusicSizeValues = { "default", "large" };
+    // 各档位的基准尺寸与「加宽播放列表和歌词」时右侧新增的像素（封面与左边不动）。
+    // 默认 1300x700 → 加宽 1500x700（+200，最低兼容 1600×900）；
+    // 大   2200x1200 → 加宽 2560x1200（+360，封面定到 1100×1100）。
+    internal static readonly int[] MusicBaseW = { 1300, 2200 };
+    internal static readonly int[] MusicBaseH = { 700, 1200 };
+    internal static readonly int[] MusicWidenPx = { 200, 360 };
+
     // 2026-11-19 定稿：去掉 0.5 档，0.6=纯 inverse(con0)。峰值 2000nits / DisplayHDR 1400 实测、HDR10/DV 通用。
     internal static readonly string[] ToneLabels = { "关闭（默认）", "0.6", "0.8", "1.0" };
     // HDR→SDR 提亮强度：写 hdr-autoswitch.conf 的 tonemap_strength（0 / 0.6 / 0.8 / 1.0）。
@@ -98,7 +128,20 @@ public sealed class SettingsDraft : ObservableObject
 
     // ---------------- 页 A · 播放 ----------------
     private int _hwdecIndex; private bool _hwdecCustom; private string[] _hwdecOptions = HwdecLabels;
-    private bool _deinterlace = true, _loopFile = true, _savePosition, _subsMatchOsLanguage = true, _subsFallbackForced;
+    private bool _deinterlace = true, _savePosition, _subsMatchOsLanguage = true, _subsFallbackForced;
+
+    // 1.2.1：「单曲循环」从布尔开关升级成四态下拉。索引与 LoopModes / LoopModeLabels 同序，
+    // 默认 0=单曲循环；顺序播放=3（与 OSC 按钮第四态对齐）。
+    private int _loopModeIndex;
+    // 1.2.1：纯音频「有封面」二选一 + 窗口尺寸。cover_mode 落到 script-opts/MyMPC.conf，
+    // geometry / autofit-larger 落到 cover-art.conf；大档位只在显示器 ≥2560×1440 时可选。
+    private int _coverModeIndex;
+    private bool _widenMusicPanel;
+    private int _musicSizeIndex;
+    private bool _musicSizeInteractive = true;
+    // 1.2.0 删掉、1.2.1 随「只显示封面」恢复的两个开关（1.1.5 口径：开 + 1200）。
+    private bool _coverOriginal = true;
+    private double _coverMax = 1200;
     // 1.1.4：同目录播放列表（PotPlayer 式）。由 scripts/MyMPC_autolist.lua 按文件名判相关性
     // 自动建表（mpv.conf 恒 autocreate-playlist=no），开关落在 script-opts/MyMPC_autolist.conf
     // 的 enabled。出厂默认开：单曲循环（loop-file=inf）开着时列表不推进，等于没影响；
@@ -276,7 +319,32 @@ public sealed class SettingsDraft : ObservableObject
     public string[] HwdecOptions { get => _hwdecOptions; set => Set(ref _hwdecOptions, value); }
 
     public bool Deinterlace { get => _deinterlace; set => Set(ref _deinterlace, value); }
-    public bool LoopFile { get => _loopFile; set => Set(ref _loopFile, value); }
+    /// <summary>循环模式：0=单曲循环（默认）/1=列表循环/2=随机播放/3=顺序播放。</summary>
+    public int LoopModeIndex { get => _loopModeIndex; set => Set(ref _loopModeIndex, value); }
+    public string[] LoopModeOptions { get => LoopModeLabels; }
+    /// <summary>纯音频有封面时的呈现方式：0=简约音乐卡片（默认）/1=只显示封面。</summary>
+    public int CoverModeIndex
+    {
+        get => _coverModeIndex;
+        set
+        {
+            if (!Set(ref _coverModeIndex, value)) return;
+            OnPropertyChanged(nameof(CoverModeIsCard));
+            OnPropertyChanged(nameof(CoverModeIsCover));
+        }
+    }
+    public bool CoverModeIsCard => _coverModeIndex == 0;
+    public bool CoverModeIsCover => _coverModeIndex == 1;
+    public string[] CoverModeOptions { get => CoverModeLabels; }
+    /// <summary>音乐卡片右侧（列表/歌词）横向加宽；封面与左侧区域不动。</summary>
+    public bool WidenMusicPanel { get => _widenMusicPanel; set => Set(ref _widenMusicPanel, value); }
+    /// <summary>音乐卡片尺寸档位：0=默认 1300×700 / 1=大 2200×1200。</summary>
+    public int MusicSizeIndex { get => _musicSizeIndex; set => Set(ref _musicSizeIndex, value); }
+    public string[] MusicSizeOptions { get => MusicSizeLabels; }
+    /// <summary>只读环境快照：显示器低于 2560×1440 时「大」置灰，不写盘。</summary>
+    public bool MusicSizeInteractive { get => _musicSizeInteractive; set => Set(ref _musicSizeInteractive, value); }
+    public bool CoverOriginal { get => _coverOriginal; set => Set(ref _coverOriginal, value); }
+    public double CoverMax { get => _coverMax; set => Set(ref _coverMax, value); }
     /// <summary>同目录自动播放列表。由 scripts/MyMPC_autolist.lua 执行（按文件名判相关性），
     /// 开关写 script-opts/MyMPC_autolist.conf 的 enabled，默认开。</summary>
     public bool AutoPlaylist { get => _autoPlaylist; set => Set(ref _autoPlaylist, value); }
@@ -805,7 +873,11 @@ public sealed class SettingsDraft : ObservableObject
         ResolveCombo(HwdecValues, HwdecLabels, m.Get("hwdec", "d3d11va"),
             v => HwdecOptions = v, v => HwdecCustom = v, v => HwdecIndex = v);
         Deinterlace = ParseBool(m.Get("deinterlace", "yes"), true);
-        LoopFile = m.Get("loop-file", "inf") == "inf";
+        // 1.2.1：三键整组反推。老配置只有 loop-file，loop-file=inf → 单曲；其余按
+        // shuffle / loop-playlist 判定；三者都没有（或全 no）→ 顺序播放。
+        LoopModeIndex = DeriveLoopMode(m.Get("loop-file", "inf"),
+                                       m.Get("loop-playlist", "no"),
+                                       m.Get("shuffle", "no"));
         // 1.1.5：播放完成后关闭播放器。只有显式 idle=yes 才算「播完留窗」，其余（once / no / 缺键）
         // 一律按本包出厂默认「播完退出」显示。口径比 setting.ahk 的 `MpvGet("idle","")="once"`
         // 宽一档：那边 idle=no 会显示成「关」，本包把 idle=no 也归到「关闭」——它连待命窗口都不留，
@@ -844,9 +916,19 @@ public sealed class SettingsDraft : ObservableObject
         string sa = m.Get("sub-ass-override", "no");
         SubProtectAss = sa is "no" or "";
 
-        // 1.2.0：封面窗口固定 1300x700（音乐页布局），「按封面原始大小 / 窗口上限」
-        //        两项已删除 —— geometry 恒优先于 autofit-larger，那两个开关本来就不再生效。
-        //        cover-art.conf 里的 autofit-larger 会在下一次整文件重写时被清掉。
+        // 1.2.1：纯音频有封面的二选一。cover_mode 是权威值（写 MyMPC.conf），
+        // 老配置没有这一键时退回看 cover-art.conf 有没有 autofit-larger（1.1.5 口径）。
+        CoverOriginal = c.Has("autofit-larger") || c.Has("autofit");
+        CoverMax = SnapCover(c.Get("autofit-larger", "1200x1200"));
+        string cm = o.Get("cover_mode", string.Empty);
+        int cmi = Array.IndexOf(CoverModeValues, cm);
+        CoverModeIndex = cmi >= 0 ? cmi : (CoverOriginal ? 1 : 0);
+        // 窗口尺寸：加宽只在音乐卡片模式生效；大档位要求显示器 ≥2560×1440，
+        // 不满足时草稿强制回退到默认档，避免把大窗方案写到小屏机器上。
+        WidenMusicPanel = ParseBool(o.Get("music_widen", "no"), false);
+        MusicSizeInteractive = DisplayInfo.SupportsLargeMusicWindow;
+        int msi = Array.IndexOf(MusicSizeValues, o.Get("music_size", "default"));
+        MusicSizeIndex = MusicSizeInteractive && msi >= 0 ? msi : 0;
 
         // 外挂字幕热重载：只有显式写 sub_autoreload=no 才算关闭；缺键/文件未创建按出厂默认「开启」
         SubAutoReload = !string.Equals(o.Get("sub_autoreload", "yes"), "no", StringComparison.OrdinalIgnoreCase);
@@ -1076,7 +1158,7 @@ public sealed class SettingsDraft : ObservableObject
     private void SetPlaybackDefaults()
     {
         HwdecOptions = HwdecLabels; HwdecCustom = false; HwdecIndex = 3; // d3d11va 零拷贝
-        Deinterlace = true; LoopFile = true; AutoPlaylist = true; SavePosition = false; SkipDiscMenu = false;
+        Deinterlace = true; LoopModeIndex = 0; AutoPlaylist = true; SavePosition = false; SkipDiscMenu = false;
         CloseAfterPlay = true;
         SubsMatchOsLanguage = true; SubsFallbackForced = false; SubAutoReload = true; OsdProgress = true; CustomOsc = true;
         FsClock = true; FsClockPosIndex = 1; KeepWindowSize = false; SubCodepage = true; SubCodepageCustom = false; // 1.1.6 出厂默认：全屏系统时间开+左上角、切集沿用窗口关闭、字幕 GB18030 兜底
@@ -1085,6 +1167,11 @@ public sealed class SettingsDraft : ObservableObject
         SubFontSize = 48; SubLineSpacing = 0; SubBold = false; SubItalic = false;
         SubOutlineSize = 1; SubShadowOffset = 0; SubMarginX = 19; SubMarginY = 34;
         SubProtectAss = true;
+        // 1.2.1 出厂：有封面走简约音乐卡片 1300×700，不加宽；大档位只在满足分辨率的机器上可选。
+        CoverModeIndex = 0; WidenMusicPanel = false;
+        MusicSizeInteractive = DisplayInfo.SupportsLargeMusicWindow;
+        MusicSizeIndex = 0;
+        CoverOriginal = true; CoverMax = 1200;
         NoArtUi = true; FitRatio = 90; AllowMultiInstance = false;
     }
 
@@ -1251,5 +1338,27 @@ public sealed class SettingsDraft : ObservableObject
 
     private static double Clamp(double v, double lo, double hi)
         => double.IsNaN(v) ? lo : Math.Max(lo, Math.Min(hi, v));
+
+    /// <summary>三键整组反推四态循环模式。顺序与 LoopModes 表一致。</summary>
+    private static int DeriveLoopMode(string loopFile, string loopPlaylist, string shuffle)
+    {
+        bool lf = string.Equals(loopFile, "inf", StringComparison.OrdinalIgnoreCase);
+        bool lp = string.Equals(loopPlaylist, "inf", StringComparison.OrdinalIgnoreCase);
+        bool sh = ParseBool(shuffle, false);
+        if (lf) return 0;
+        if (sh && lp) return 2;
+        if (lp) return 1;
+        return 3;
+    }
+
+    /// <summary>autofit-larger 形如 1200x1200；非数字（如 60%x60%）回落到出厂默认。</summary>
+    private static double SnapCover(string v)
+    {
+        string first = v.Split('x', 'X')[0].Trim();
+        if (!double.TryParse(first, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
+            return 1200;
+        d = Clamp(d, 400, 1600);
+        return Math.Round(d / 100) * 100;
+    }
 
 }

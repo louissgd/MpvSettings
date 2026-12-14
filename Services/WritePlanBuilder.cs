@@ -151,7 +151,14 @@ public static class WritePlanBuilder
         }
         // 开 = auto（逐行片源不挂反交错，省一层）；关 = no。原来写 yes 会让 60fps 逐行也白做一层。
         Put(MpvLabel, mpvPath, m, "deinterlace", d.Deinterlace ? "auto" : "no", "Deinterlace");
-        Put(MpvLabel, mpvPath, m, "loop-file", d.LoopFile ? "inf" : "no", "LoopFile");
+        // 1.2.1：四态循环。三键必须整组写，否则 OSC 运行时按钮与盘上状态会打架。
+        // 顺序索引 3；默认值 0=单曲循环。
+        int loopIdx = d.LoopModeIndex >= 0 && d.LoopModeIndex < SettingsDraft.LoopModes.Length
+            ? d.LoopModeIndex : 0;
+        var loop = SettingsDraft.LoopModes[loopIdx];
+        Put(MpvLabel, mpvPath, m, SettingsDraft.LoopModeKeys[0], loop[0], "LoopModeIndex");
+        Put(MpvLabel, mpvPath, m, SettingsDraft.LoopModeKeys[1], loop[1], "LoopModeIndex");
+        Put(MpvLabel, mpvPath, m, SettingsDraft.LoopModeKeys[2], loop[2], "LoopModeIndex");
         // 1.1.6：auto-window-resize 恒为 yes —— 首次打开视频仍按视频 100% 开窗。
         // 切集保留窗口大小由 MyMPC_ui.lua 在第一个 file-loaded 之后运行期翻成 no；
         // 若直接写 no，首次开窗会停在 mpv 的默认 960×540（本机实测）。
@@ -161,6 +168,8 @@ public static class WritePlanBuilder
         // 与 setting.ahk 的 Button10（MpvSyncGlobal）写的是同一个键、同一套值，两条入口互通。
         // 用 Put 而不是 PutOrFill：模板里恒有这一行，用户手上的老配置也都有；
         // 万一真缺，Put 会按 Append 追加到文件尾，不会静默丢开关。
+        // 1.2.1 实测：单曲 / 列表 / 随机三态下 mpv 永不进入 idle（0.5s 短片跑满 8s 未退出），
+        // idle=once 会被自动忽略，所以这里不需要跟着循环模式变，仍只按本开关写 once / yes。
         Put(MpvLabel, mpvPath, m, "idle", d.CloseAfterPlay ? "once" : "yes", "CloseAfterPlay");
         // 1.1.4：同目录自动播放列表已交给 scripts/MyMPC_autolist.lua（按文件名判相关性）。
         // 这里的 autocreate-playlist 必须恒为 no：留着 same / filter 时 mpv 会先建一份
@@ -540,15 +549,17 @@ public static class WritePlanBuilder
         //
         // 放在所有其它键之后：要等这批改动算完，才知道「用户这次是不是真的在保存」。
         // 缺文件就补，是 1.2 节的要求，但不能「打开看一眼就写盘」——所以仅在本次确实有其它改动时才顺带补。
-        // 1.2.0：「按封面原始大小 / 封面窗口上限」两个开关已删，cover-art.conf 变成纯结构文件
-        //       （只写 profile-cond / restore / video-unscaled / geometry=1300x700）。
-        //       因此这里没有「参数变了要重写」的判据，只在文件缺失或 include 缺失时顺带补。
+        // 1.2.1：「只显示封面」恢复 1.2.0 删掉的 autofit-larger（封面原始大小 + 上限）；
+        // 「简约音乐卡片」继续写 geometry（档位 + 加宽后的尺寸）。两种结构互斥，
+        // geometry 一在就会压过 autofit-larger，所以整文件重写而不是逐键替换。
         bool coverMissing = !s.CoverArt.Exists || !m.HasInclude("cover-art.conf");
-        bool otherChanges = plan.KeyCount > 0 || plan.Registry.HasChanges;
-        // 盘上那份如果还带着 1.0.8 时代的 autofit-larger（或别的旧内容），按生成内容纠正。
+        bool coverChanged = baseline.Changed(d, "CoverModeIndex", "WidenMusicPanel",
+                                             "MusicSizeIndex", "CoverOriginal", "CoverMax");
+        bool otherChanges = plan.KeyCount > 0 || plan.Registry.HasChanges || coverChanged;
+        // 盘上那份如果还带着 1.2.0 的固定 geometry / 1.0.8 时代的 autofit-larger，按当前草稿纠正。
         // 仍然要等 otherChanges：单纯打开设置程序不写盘。
         string coverNl = s.CoverArt.Exists && !s.CoverArt.Crlf ? "\n" : "\r\n";
-        string coverWant = BuildCoverArt(coverNl);
+        string coverWant = BuildCoverArt(d, coverNl, plan);
         bool coverStale = s.CoverArt.Exists && !Same(s.CoverArt.RawText, coverWant);
 
         if ((coverMissing || coverStale) && otherChanges)
@@ -572,7 +583,7 @@ public static class WritePlanBuilder
                 ? "cover-art.conf 尚未创建，本次将新建"
                 : coverMissing
                     ? "cover-art.conf 已存在但未接入（mpv.conf 缺 include 行），本次将补回并按其内容重写"
-                    : "cover-art.conf 内容已过时（旧版 autofit-larger 等），本次按当前结构重写");
+                    : "cover-art.conf 与当前封面模式/窗口档位不一致，本次按当前结构重写");
         }
 
         // ==================== 页 B · 着色器清单（1.1.7，独立 conf + include） ====================
@@ -676,6 +687,7 @@ public static class WritePlanBuilder
         // 与 cover-art 一样，放在其它键算完之后：要等这批改动算完，才知道「用户这次是不是真的在保存」。
         bool uiChanged = baseline.Changed(d, "NoArtUi", "FitRatio", "AllowMultiInstance", "SubAutoReload",
                                           "OsdProgress", "FsClock", "FsClockPosIndex", "KeepWindowSize",
+                                          "CoverModeIndex", "WidenMusicPanel", "MusicSizeIndex",
                                           "RtxVsr", "RtxHdr", "RtxVsrLimitIndex", "RtxHdrPeakIndex",
                                           // 1.0.7：缩略图参数改动要触发 thumbnails.conf 重写。
                                           "ThumbCols", "ThumbRows", "ThumbMaxWidth", "ThumbGap");
@@ -845,11 +857,13 @@ public static class WritePlanBuilder
     /// profile-cond 只认「当前视频轨本身是图」这一条：实测 not video / video-params==nil 在正常视频上也会误触发；
     /// profile-restore=copy 保证从纯音频切到视频时把封面相关键还原，不改视频播放行为。
     ///
-    /// 1.2.0 口径：音乐页布局固定 1300x700，封面由 Lua 用 video-zoom / video-pan 摆进左半区，
-    /// 所以 1.0.8 时代的 autofit-larger（按封面原始尺寸开窗 + 上限）已彻底删除——
-    /// 实测 geometry 恒优先于 autofit-larger，那两个开关留着也只是一组不生效的配置。
+    /// 1.2.1 口径：
+    ///   · 简约音乐卡片（默认）= geometry 按档位/加宽计算（1300x700 / 1500x700 / 2200x1200 / 2560x1200），
+    ///     封面由 Lua 用 video-zoom / video-pan 摆进左半区；
+    ///   · 只显示封面 = 恢复 1.2.0 删掉的 autofit-larger，按封面原始尺寸开窗、超过上限才缩。
+    /// 两种窗口控制键不能共存：geometry 恒优先于 autofit-larger，所以这里二选一。
     /// </summary>
-    private static string BuildCoverArt(string nl)
+    private static string BuildCoverArt(SettingsDraft d, string nl, WritePlan plan)
     {
         var lines = new List<string>
         {
@@ -859,10 +873,41 @@ public static class WritePlanBuilder
             "profile-restore=copy",
             // 旧值 downscale-big 只缩不放，拖大窗口只多黑边，已弃用（1.0.7 曾误用它）
             "video-unscaled=no",
-            // 音乐页固定窗口：左侧封面 + 右侧标题/格式/歌词或列表，尺寸由 size_guard 兜底校正。
-            "geometry=1300x700",
         };
+
+        int mode = d.CoverModeIndex == 1 ? 1 : 0;
+        if (mode == 1)
+        {
+            // 1.2.1：恢复 1.2.0 删掉的两个开关。上限越界直接拦，非百整数吸附并给提示。
+            double max = d.CoverMax;
+            if (double.IsNaN(max) || max < 400 || max > 1600)
+            {
+                plan.Blockers.Add($"封面窗口上限 {d.CoverMax:0.##} 超出 400–1600，已阻止写入");
+                max = 1200;
+            }
+            if (Math.Abs(max - Math.Round(max / 100) * 100) > 0.001)
+            {
+                plan.Warnings.Add($"封面窗口上限 {max:0.##} 已吸附到 100 的整数倍");
+                max = Math.Round(max / 100) * 100;
+            }
+            if (d.CoverOriginal)
+                lines.Add("autofit-larger=" + (int)Math.Round(max) + "x" + (int)Math.Round(max));
+            // CoverOriginal=false：不写任何窗口键，mpv 按封面原始尺寸开窗（1.1.5 同款）。
+        }
+        else
+        {
+            var (w, h) = MusicSizeFor(d);
+            lines.Add($"geometry={w}x{h}");
+        }
         return string.Join(nl, lines) + nl;
+    }
+
+    /// <summary>音乐卡片窗口像素尺寸；加宽只加右侧，封面与左侧区域不动。</summary>
+    private static (int w, int h) MusicSizeFor(SettingsDraft d)
+    {
+        int size = d.MusicSizeIndex == 1 && d.MusicSizeInteractive ? 1 : 0;
+        return (SettingsDraft.MusicBaseW[size] + (d.WidenMusicPanel ? SettingsDraft.MusicWidenPx[size] : 0),
+                SettingsDraft.MusicBaseH[size]);
     }
 
     /// <summary>
@@ -919,6 +964,13 @@ public static class WritePlanBuilder
         int fsc = d.FsClockPosIndex >= 0 && d.FsClockPosIndex < SettingsDraft.FsClockValues.Length
             ? d.FsClockPosIndex : 0;
         string fsClock = d.FsClock ? SettingsDraft.FsClockValues[fsc] : "off";
+        // 1.2.1：纯音频封面模式 + 音乐卡片窗口尺寸。Lua 直接读像素值，
+        // 不在 Lua 再抄一份档位表；cover-art.conf 用同一组数值写 geometry，两边不会漂移。
+        int coverMode = d.CoverModeIndex == 1 ? 1 : 0;
+        var (musicW, musicH) = MusicSizeFor(d);
+        // 右侧内容起点取「未加宽」时的固定像素：加宽只扩右边，封面与左半区不动。
+        int baseSize = d.MusicSizeIndex == 1 && d.MusicSizeInteractive ? 1 : 0;
+        int musicRx = (int)Math.Round(SettingsDraft.MusicBaseW[baseSize] * 0.60);
         var lines = new[]
         {
             "# 由 MPV 设置 EXE 管理，勿手工改动（改设置请用设置程序）",
@@ -928,6 +980,11 @@ public static class WritePlanBuilder
             "osd_progress=" + YesNo(d.OsdProgress),              // 顶部细横线进度条（MyMPC_ui.lua overlay，默认开）
             "fs_clock=" + fsClock,                               // 1.1.6 全屏系统时间：off / left / right，出厂默认左（开）
             "keep_window_size=" + YesNo(d.KeepWindowSize),       // 1.1.6 切集沿用窗口大小，出厂默认关（开时才由 Lua 首集后翻 auto-window-resize）
+            "cover_mode=" + SettingsDraft.CoverModeValues[coverMode], // 1.2.1 card=简约音乐卡片 / cover=只显示封面
+            "music_w=" + musicW.ToString(CultureInfo.InvariantCulture), // 1.2.1 音乐卡片窗口像素（含右侧加宽）
+            "music_h=" + musicH.ToString(CultureInfo.InvariantCulture),
+            "music_rx=" + musicRx.ToString(CultureInfo.InvariantCulture),
+            "music_widen=" + YesNo(coverMode == 0 && d.WidenMusicPanel),
             // 1.0.2：NVIDIA RTX 视频增强。Lua 侧判断 Windows HDR + 分辨率上限后才真正挂 vf。
             // 静态前提（NVIDIA App 总开关 / 硬件）不满足时用 EnabledForWrite 强制写 no——
             // 草稿层已把开关归零，这里再兜一次底，防止 --default / 导入 / patch 绕过 GUI 时漏写。
@@ -1042,11 +1099,16 @@ public static class WritePlanBuilder
     {
         var lines = OscConfSource().Replace("\r\n", "\n").Split('\n')
             .Where(l => !l.TrimStart().StartsWith("mediainfo", StringComparison.OrdinalIgnoreCase))
+            .Where(l => !l.TrimStart().StartsWith("close_after_play", StringComparison.OrdinalIgnoreCase))
             .ToList();
         while (lines.Count > 0 && lines[lines.Count - 1].Length == 0) lines.RemoveAt(lines.Count - 1);
         lines.Add(string.Empty);
         lines.Add("# 显示更多信息（视频编码/分辨率/帧率/音频编码/声道），默认开");
         lines.Add("mediainfo=" + (d.OscInfo ? "yes" : "no"));
+        // 1.2.1：OSC 的「顺序」按钮运行时也按这个开关决定 idle=once/yes，
+        // 免得用户在设置里关掉「播完关闭」后一点按钮又被改回去。
+        lines.Add("# 顺序播放播完后关闭播放器，默认开");
+        lines.Add("close_after_play=" + (d.CloseAfterPlay ? "yes" : "no"));
         return string.Join("\n", lines) + "\n";
     }
 

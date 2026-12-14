@@ -64,6 +64,7 @@ local user_opts = {
     language = 'eng',		-- eng=English, chs=Chinese
     volumecontrol = true,       -- whether to show mute button and volume slider
     mediainfo = true,           -- 显示更多信息：视频编码/分辨率/帧率/音频编码/声道
+    close_after_play = true,    -- MyMPC local: 顺序播放播完后关闭播放器（与设置程序同名开关同步）
     keyboardnavigation = false, -- enable directional keyboard navigation
     chapter_fmt = "Chapter: %s", -- chapter print format for seekbar-hover. "no" to disable
 }
@@ -171,6 +172,10 @@ local osc_styles = {
     Tooltip = '{\\blur1\\bord0.5\\1c&HFFFFFF&\\3c&H000000&\\fs18\\fn' .. user_opts.font .. '}',
     Title = '{\\blur1\\bord0.5\\1c&HFFFFFF&\\3c&H0\\fs19\\q2\\fn' .. user_opts.font .. '}',
     WinCtrl = '{\\blur1\\bord0.5\\1c&HFFFFFF&\\3c&H0\\fs20\\fnmpv-osd-symbols}',
+    -- MyMPC 增量：循环模式按钮的四个图标，走系统 Segoe Fluent Icons（与置顶图钉同一字体，已验证可用）。
+    -- E8ED=单曲循环(带1) / E8EE=列表循环 / E8B1=随机交叉 / E8FD=顺序(列表)。
+    -- 比 TrackLabel(Arial 18) 大一号：细线图标在 150% 缩放下 18 号笔画太虚。
+    LoopIcon = '{\\blur0\\bord0.5\\1c&HFFFFFF&\\3c&H000000&\\fs22\\fnSegoe Fluent Icons}',
     -- MyMPC 增量：窗口置顶图钉用系统自带的 Segoe Fluent Icons（C:\Windows\Fonts\SegoeIcons.ttf），
     -- libass 走 directwrite 字体后端，系统装了就能直接出字，不用再拿 \p 画矢量。
     -- E840 = 空心斜置图钉（未置顶）/ E842 = 实心斜置图钉（已置顶），两个字形一眼能分。
@@ -247,9 +252,17 @@ end
 apply_idle_titlebar_border()
 
 -- MyMPC local: playback mode button (single / all / shuffle / sequential).
--- Runtime properties only; never writes config. Sequential uses idle=once so the
--- player closes when the list ends; the other three loop forever and stay open.
-local loop_mode_names = { '单曲', '循环', '随机', '顺序' }
+-- Runtime properties only; never writes config. The three loop modes never reach
+-- idle, so their idle=once is ignored by mpv (measured); only sequential closes.
+-- 循环模式按钮：四个图标走 Segoe Fluent Icons（项目里置顶图钉已在用同一字体）。
+-- 字符串用 UTF-8 字节转义（mpv 的 Lua 5.2 没有 utf8.char），libass 按 \fn 指定的字体取字形。
+-- E8ED 带「1」一眼能认出单曲，省掉两个汉字，标题行也不会挤。
+local loop_mode_icons = {
+    '\238\163\173',  -- E8ED 单曲循环：↻ 中间一个 1
+    '\238\163\174',  -- E8EE 列表循环：双箭头成环
+    '\238\162\177',  -- E8B1 随机播放：两条交叉箭头
+    '\238\163\189',  -- E8FD 顺序播放：列表（三条横线带点）
+}
 local loop_mode_tips = {
     '单曲循环：重复当前文件，不关闭播放器',
     '列表循环：整列表循环，不关闭播放器',
@@ -269,22 +282,23 @@ local function apply_loop_mode()
         mp.set_property('loop-file', 'inf')
         mp.set_property('loop-playlist', 'no')
         mp.set_property('shuffle', 'no')
-        mp.set_property('idle', 'yes')
+        mp.set_property('idle', 'once')
     elseif m == 2 then
         mp.set_property('loop-file', 'no')
         mp.set_property('loop-playlist', 'inf')
         mp.set_property('shuffle', 'no')
-        mp.set_property('idle', 'yes')
+        mp.set_property('idle', 'once')
     elseif m == 3 then
         mp.set_property('loop-file', 'no')
         mp.set_property('loop-playlist', 'inf')
         mp.set_property('shuffle', 'yes')
-        mp.set_property('idle', 'yes')
+        mp.set_property('idle', 'once')
     else
         mp.set_property('loop-file', 'no')
         mp.set_property('loop-playlist', 'no')
         mp.set_property('shuffle', 'no')
-        mp.set_property('idle', 'once')
+        -- 只在用户开着「播放完成后关闭播放器」时才关进程；关掉时留窗待命。
+        mp.set_property('idle', user_opts.close_after_play and 'once' or 'yes')
     end
 end
 
@@ -2152,6 +2166,20 @@ layouts = function ()
     lo.geometry = {x = osc_geo.w - 37, y = refY - 136, an = 5, w = 48, h = 26}
     lo.style = osc_styles.TrackLabel
     lo.visible = (osc_param.playresx >= 600)
+
+    -- MyMPC: 把标题行按钮的热区（osd 像素）发布出去。
+    -- 音乐页的播放列表覆盖层有自己的一块鼠标热区，有封面时列表能画到窗口底部，
+    -- 正好压住这里的循环/列表按钮：点击会被列表行抢走（落在空行则完全没反应）。
+    -- 音乐页读到 osc-title-hb 后会把列表热区裁到这条线上方，点击就回给 OSC。
+    do
+        local ow, oh = mp.get_osd_size()
+        if ow and oh and ow > 0 and oh > 0 then
+            local sx, sy = ow / osc_param.playresx, oh / osc_param.playresy
+            -- refY-136 是标题行中心，h=26；上沿再留 6px 余量给 tooltip 不误伤
+            local top = (refY - 136 - 13) * sy - 6
+            mp.set_property_native('user-data/osc-title-top', math.floor(top))
+        end
+    end
 end
 
 -- Validate string type user options
@@ -2490,8 +2518,9 @@ function osc_init()
         function () mp.commandv('script-message', 'open-mediainfo') end
 
     -- MyMPC: 循环模式（标题行「列表」左边）。点一下按 单曲→循环→随机→顺序 切换。
+    -- 图标用 Segoe Fluent Icons；样式前缀单独指定字体，避免跟着 TrackLabel 的 Arial 走。
     ne = new_element('loop_mode', 'button')
-    ne.content = function () return loop_mode_names[loop_mode_idx] end
+    ne.content = function () return osc_styles.LoopIcon .. loop_mode_icons[loop_mode_idx] end
     ne.visible = (osc_param.playresx >= 600)
     ne.tooltip_style = osc_styles.Tooltip
     ne.tooltipF = function () return loop_mode_tips[loop_mode_idx] end
