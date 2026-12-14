@@ -303,3 +303,26 @@
 三处一致（发布目录 / 开发包 / `<MPV安装目录>`）；`Assets/MyMPC_ui.lua` md5 **`e96e12d4dace02cb4400f3a7aed75ce5`**，三处一致。
 `--default` 用完整配置副本跑，退出码 0：内嵌脚本含 `ART_GAP  = 64`、`keepaspect-window=no`、无 `music_lock_aspect`；
 副作用 `HKCU\Software\BassMax\Enabled` 0→1 已手工还原为 0。生产配置实跑 12s：`ml=64` 稳定、无 Lua 报错。
+
+## 15. 2026-12-15 00:51~00:56 强制更新 v1.2.1（用户：终于修好了，强制更新 1.2.1 + 同步仓库 + 发 EXE + 更新 KB）
+
+### 15.1 提交与 tag
+
+- commit **`70d7023`**「1.2.1 bugfix：封面页右侧内容动态读封面宽度，间距恒 64px，放不下整块隐藏」，4 文件：
+  `Assets/MyMPC_ui.lua`、`Models/SettingsDraft.cs`（仅一条注释）、`docs/功能说明.md`、`docs/development/MpvSettings_1.2.1_改动记录.md`（第 12~14 节）。
+- annotated tag `v1.2.1` **强制移动**：`c865634`（指向 `4f66b4f`）→ **`b857fc3`**（指向 `70d7023`），`git push -f refs/tags/v1.2.1`。
+  远端 `refs/tags/v1.2.1` = `b857fc3fcdb2ae04c0432aad91f0022e384c7336`。
+
+### 15.2 Release 资产强制替换（id `481761649`）
+
+| 项 | 旧 | 新 |
+|---|---|---|
+| 资产 | id `880376986`（781,526 B / sha256 `cd2724cc…`） | id **`880707242`** |
+| 大小 / md5 / sha256 | — | **786,646 B / `09412a8643f1ee1b00a84a9c8372b44e` / `bfc149ee6304dda8a598d7e208895367257c9cad17ca382f9af2ba3b8b064560`** |
+
+- 流程：`PATCH /releases/481761649` 改正文 → `DELETE /releases/assets/880376986` → `POST uploads.github.com/.../assets?name=MpvSettings.exe`（201）。
+- 正文「本次改动」最后一条重写为「封面左 64px / 右侧起点 = 封面右 + 64px / 放不下整块隐藏」，
+  并注明删掉了试做的「卡片模式锁窗口比例」；本地 `_release_1.2.1.md` 已按远端正文整体同步。
+- **下载回读校验**：`releases/download/v1.2.1/MpvSettings.exe` 786,646 B、sha256 `bfc149ee…`，与本地 `publish/` 逐字节一致。
+- 三处 EXE / Lua 仍同哈希（`publish`、`12.mpv`、`<MPV安装目录>`；Lua `e96e12d4…`）。
+- 未升版：`csproj` 仍 1.2.1 / 1.2.1.0。
