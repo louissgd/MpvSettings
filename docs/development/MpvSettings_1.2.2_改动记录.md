@@ -237,3 +237,16 @@
 | 封面 ↔ 视频 | 1300x700 ↔ 1280x720 单步（不变） | 1300x700 ↔ 1280x720（不变） |
 
 **同步**：publish 新 EXE → `12.mpv\\MpvSettings.exe` 与 `<MPV安装目录>\\MpvSettings.exe`（md5 `2ea90c52ae71fc7cfab06603db8a6932`，三处一致）；两份 `portable_config\\scripts\\MyMPC_ui.lua` 同步（md5 `acbce616f5ec572ea7f726633644c564`，与 Assets 及 EXE 内嵌一致）；`MyMPC.conf` 未改（12.mpv 为 keep_window_size=yes，生产为 no，均照常工作）。旧 EXE 与旧 Lua/配置备份在 `<项目根>\\_bak_exe_1.2.2_postfix1_20261216_233259`。未 commit / push / tag / Release（1.2.2 已发版，本修复待下个版本纳入）。
+
+## 12. 强制更新 v1.2.2（2026-12-16 23:39，不升版）
+
+用户确认第 11 节修复后要求「强制更新 1.2.2」：版本号保持 1.2.2 / 1.2.2.0，提交修复、强制移动 tag、替换已有 Release 正文与资产、更新 KB。
+
+- **提交**：`38e27f7`「1.2.2 bugfix：修复切集冻结导致「切集时沿用当前窗口大小」开关失效」，2 文件：`Assets/MyMPC_ui.lua`、`docs/development/MpvSettings_1.2.2_改动记录.md`（第 11 节）。已推 `origin/main`。
+- **tag**：annotated `v1.2.2` **强制移动**：对象 `474d648`（指向 `1ddd015`）→ **`805ab3e`**（指向 `38e27f7`），`git push -f origin refs/tags/v1.2.2`；远端 `refs/tags/v1.2.2` = `805ab3eeb158957131bd29046a6757c4947e3608`。
+- **发版前验收**：脱敏扫描 0 命中；`dotnet build -c Release` 0 警告 0 错误；`dotnet publish` 产物与 `12.mpv`、`<MPV安装目录>` 三处 EXE 同哈希；临时完整配置副本跑 `MpvSettings.exe --config-dir=<临时目录> --default` 退出码 0（`keep_window_size=no`、`music_size=default`、`cover-art` cond `mympc-ui=="cover"` + `copy-equal`、`[no-art]` cond `mympc-ui=="compact"`，写回 Lua 与 Assets 逐字节一致；`HKCU\Software\BassMax\Enabled` 被置 1 已还原为 0；生产配置未动）。
+- **Release**（id `484995318`，REST API）：
+  - `PATCH /releases/484995318` 更新正文：在「本次改动」补一条「修复：切集冻结与『切集时沿用当前窗口大小』开关冲突」；本地 `_release_1.2.2.md` 已同步，回读正文与本地逐字符一致（1456 字符）。
+  - 删除旧资产 id `891027749`（800,470 B）→ 新资产 id **`891151017`**：`MpvSettings.exe`，**801,494 B**，md5 `2ea90c52ae71fc7cfab06603db8a6932`，sha256 `4fdd20062b99b7db6fea88951c6f454eedbb430405b3d8fb234dd5ca97b3d187`。
+  - 下载回读：直连 `releases/download/v1.2.2/MpvSettings.exe` 两次返回 curl 56/52（网络抖动），改用 API 资产端点 `Accept: application/octet-stream` 下载回读，`cmp` 与 `publish/` 逐字节一致、md5/sha256 一致。
+- 三处 EXE 同哈希 `2ea90c52…`；两份 `MyMPC_ui.lua` 同哈希 `acbce616f5ec572ea7f726633644c564`；备份 `<项目根>\_bak_exe_1.2.2_postfix1_20261216_233259`。`csproj` 仍 1.2.2 / 1.2.2.0。
