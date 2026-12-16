@@ -200,3 +200,17 @@
 **实测（真 mpv 窗口截图，1200×450）**：短标题（1 行）/ 长标题带空格（2 行不叠字、完整显示）/ 超长无空格（按字符折 2 行 + 省略号）均正常；卡片模式音乐页的 `wrap2` 调用不受影响。
 
 **同步**：publish 新 EXE → `12.mpv\MpvSettings.exe`（md5 `02b70ae5a109c7c0ea7573892fe8f23c`，与 publish 一致）；`scripts\MyMPC_ui.lua` md5 `294516e3ca6d9e2744dcd158b7295c20`（与 Assets 一致、与 EXE 内嵌一致）；备份 `<项目根>/_bak_exe_1.2.2_fix4_20261216_230450`。未 commit / push / tag / Release。
+
+## 10. 发版记录（2026-12-16 23:10）
+
+- **提交**：commit `1ddd015`「1.2.2：修复 music_size 回读、启动/切歌/关闭窗口闪烁、仅封面无封面黑框，紧凑信息窗排版调整」，5 文件：`Assets/MyMPC_ui.lua`、`MpvSettings.csproj`、`Services/WritePlanBuilder.cs`、`docs/功能说明.md`、`docs/development/MpvSettings_1.2.2_改动记录.md`（第 1~9 节）。已推 `origin/main`（`1ddd015757344ceb6e87e35dce738b87051ae215`）。
+- **tag**：annotated `v1.2.2` 指向 `1ddd015`（tag 对象 `474d64847d3d2f21241981d54d0e720dabfd2651`），已推远端。
+- **发版前验收**：
+  - `dotnet build -c Release` 零警告零错误；`dotnet publish -c Release -r win-x64 -o publish` 产物与 `12.mpv`、`<MPV安装目录>` 三处 EXE 同哈希。
+  - 临时配置目录（完整副本）跑 `MpvSettings.exe --config-dir=<临时配置目录> --default` 退出码 0：`MyMPC.conf` 写出 `cover_mode=card / music_size=default / music_w=1300 / music_h=700 / music_rx=780 / music_widen=no` 等 18 行；`cover-art.conf` 为 `profile-cond=p["user-data/mympc-ui"] == "cover"` + `profile-restore=copy-equal` + `geometry=1300x700` + 静态 zoom/pan；`audio-info.conf` 为 `[no-art] mympc-ui == "compact"`；写回 Lua 与 `Assets/MyMPC_ui.lua` 逐字节一致；生产配置未动。
+  - 脱敏自检：`docs/development/` 敏感模式 0 命中、内链无断链；公开文档 `docs/功能说明.md` 中新增的 MP3 标签段落已去掉本机路径与脚本路径（改为通用说明）。
+- **Release**（REST API，未用 `gh`）：
+  - Release id `484995318`，tag `v1.2.2`，正文 `_release_1.2.2.md` 回读逐字符一致。
+  - 资产 id `891027749`，`MpvSettings.exe`，**800,470 B**，md5 `02b70ae5a109c7c0ea7573892fe8f23c`，sha256 `f393d3db73f852858dfe068d4fd834f340a7139177cce99f9a56b7e0bbdb4ead`。
+  - 下载回读 `releases/download/v1.2.2/MpvSettings.exe`：800,470 B，md5 / sha256 与本地 `publish/` 一致。
+- 三处 EXE（`publish`、`12.mpv`、`<MPV安装目录>`）同哈希 `02b70ae5…`；生产配置 `cover-art.conf` / `audio-info.conf` / `scripts/MyMPC_ui.lua` / `script-opts/MyMPC.conf` 已是本版；备份 `<项目根>/_bak_exe_1.2.2_fix4_20261216_230450`。
