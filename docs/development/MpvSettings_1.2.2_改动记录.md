@@ -214,3 +214,26 @@
   - 资产 id `891027749`，`MpvSettings.exe`，**800,470 B**，md5 `02b70ae5a109c7c0ea7573892fe8f23c`，sha256 `f393d3db73f852858dfe068d4fd834f340a7139177cce99f9a56b7e0bbdb4ead`。
   - 下载回读 `releases/download/v1.2.2/MpvSettings.exe`：800,470 B，md5 / sha256 与本地 `publish/` 一致。
 - 三处 EXE（`publish`、`12.mpv`、`<MPV安装目录>`）同哈希 `02b70ae5…`；生产配置 `cover-art.conf` / `audio-info.conf` / `scripts/MyMPC_ui.lua` / `script-opts/MyMPC.conf` 已是本版；备份 `<项目根>/_bak_exe_1.2.2_fix4_20261216_230450`。
+## 11. 补充修复（1.2.2 发版后）：切集冻结导致「切集时沿用当前窗口大小」开关失效
+
+用户反馈：删掉 force-window 后播放器实际总是按「切集时沿用当前窗口大小」开启的行为走，无论设置里这个开关开还是关，都沿用上一集窗口尺寸 → 开关失效，询问兼容办法。
+
+**根因**：第 7 节的切集冻结引入了两处把窗口钉死的副作用，对视频→视频同样生效：
+1. `core-idle` 的关闭冻结 observer 在切集瞬间把上一集窗口尺寸写回 `geometry`；
+2. `end-file` 切集时开 `force-window=yes`，VO 不再重建，mpv 的 `auto-window-resize` 因 `geometry` 已固定而不重新适配新视频。
+结果：即使 `keep_window_size=no`（出厂默认，应为每集按新视频尺寸重开窗），窗口也一直停在上一集尺寸；`keep_window_size=yes` 的 ①d 机制反而看起来「正常」，开关失去区分度。
+
+**修法**（只改 `Assets/MyMPC_ui.lua` 的 `playback-restart` 处理函数）：
+- `pending_kind == nil`（同档位切集）分支中：当 `not o.keep_window_size` 且新文件 `track-list` 含真实视频轨（非 image/albumart 封面）时，写 `auto-window-resize=yes` 并清空 `geometry=""`，交回 mpv 按新视频尺寸重新适配窗口（与 mpv 原生「每集重开窗」一致，VO 不拆不闪）。
+- `keep_window_size=yes` 时不动（沿用 ①d 记住的用户尺寸）；音频档位（cover/compact）与开关开启态均不走这里，保持第 7 节行为。
+
+**实测（真 mpv，生产配置副本）**：
+| 场景 | keep_window_size=no（默认） | keep_window_size=yes |
+|---|---|---|
+| 720p → 1080p 视频切集 | 新文件 `playback-restart` 单步 1280x720 → 1920x1080 | 保持 1280x720（沿用当前尺寸） |
+| 封面 → 无封面 | 1300x700 → 1200x450 单步（不变） | 1300x700 → 1200x450（不变） |
+| 无封面 → 封面 | 1200x450 → 1300x700 单步（不变） | — |
+| 封面 → 封面 | 1300x700 全程不变 | — |
+| 封面 ↔ 视频 | 1300x700 ↔ 1280x720 单步（不变） | 1300x700 ↔ 1280x720（不变） |
+
+**同步**：publish 新 EXE → `12.mpv\\MpvSettings.exe` 与 `<MPV安装目录>\\MpvSettings.exe`（md5 `2ea90c52ae71fc7cfab06603db8a6932`，三处一致）；两份 `portable_config\\scripts\\MyMPC_ui.lua` 同步（md5 `acbce616f5ec572ea7f726633644c564`，与 Assets 及 EXE 内嵌一致）；`MyMPC.conf` 未改（12.mpv 为 keep_window_size=yes，生产为 no，均照常工作）。旧 EXE 与旧 Lua/配置备份在 `<项目根>\\_bak_exe_1.2.2_postfix1_20261216_233259`。未 commit / push / tag / Release（1.2.2 已发版，本修复待下个版本纳入）。

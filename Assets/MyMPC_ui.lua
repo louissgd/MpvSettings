@@ -1362,7 +1362,24 @@ end)
 local size_guard   -- ①f 定义（后面赋值），这里先声明供切集落地后补尺寸守护
 mp.register_event("playback-restart", function()
     hold_visual = false
-    if pending_kind == nil then return end
+    if pending_kind == nil then
+        -- 1.2.2：兼容 ①d「切集时沿用当前窗口大小」开关（关闭态 = 每集按新视频尺寸重新开窗）。
+        -- 1.2.2 的切集冻结（core-idle 把当前尺寸写回 geometry）和 force-window 会把窗口
+        -- 锁在上一集尺寸，开关关了也不重开。这里在新视频第一帧就绪时清空 geometry，交回
+        -- mpv 的 auto-window-resize（mpv.conf 恒为 yes）按新视频尺寸重新适配窗口。
+        -- 音频档位（cover/compact）与开关开启态（沿用用户尺寸）都不在这里动。
+        if not o.keep_window_size then
+            local tl = mp.get_property_native("track-list") or {}
+            for _, t in ipairs(tl) do
+                if t.type == "video" and not (t.image or t.albumart) then
+                    mp.set_property("auto-window-resize", "yes")
+                    mp.set_property("geometry", "")
+                    break
+                end
+            end
+        end
+        return
+    end
     local k = pending_kind
     pending_kind = nil
     set_ui_kind((k == false) and nil or k)
