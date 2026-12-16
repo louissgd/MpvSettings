@@ -869,8 +869,16 @@ public static class WritePlanBuilder
         {
             "# 由 MPV 设置 EXE 管理：纯音频封面显示，勿手工改动段落名",
             "[cover-art]",
-            "profile-cond=p[\"current-tracks/video/image\"] == true",
-            "profile-restore=copy",
+            // 1.2.2：界面档位统一由 MyMPC_ui.lua 裁决并写进 user-data/mympc-ui：
+            //   "cover" = 有封面的纯音频（卡片 / 仅封面）。
+            // 不再用 current-tracks/video/image：它要等 file-loaded（实测 0.18s）才更新，
+            // 而 VO 在 0.145s 就照未命中 profile 的默认尺寸开窗 → 双击打开先闪 1200x450 /
+            // 202x180 再跳最终尺寸。Lua 看 track-list（0.02s 带 image 标记）提前定档。
+            // profile-restore=copy-equal 而不是 copy：退出时 copy 会把 geometry 还原成空值，
+            // 切换瞬间窗口先缩成 mpv 默认 960x540 再弹回；copy-equal 只在值仍等于 profile
+            // 写入值时才还原——切到 [no-art] 已写 1200x450 时不碰 geometry，zoom/pan 照常还原。
+            "profile-cond=p[\"user-data/mympc-ui\"] == \"cover\"",
+            "profile-restore=copy-equal",
             // 旧值 downscale-big 只缩不放，拖大窗口只多黑边，已弃用（1.0.7 曾误用它）
             "video-unscaled=no",
         };
@@ -898,6 +906,19 @@ public static class WritePlanBuilder
         {
             var (w, h) = MusicSizeFor(d);
             lines.Add($"geometry={w}x{h}");
+            // 1.2.2：卡片模式下把首帧就需要的封面缩放/位移写进 profile。
+            // 根因：Lua 的 file-loaded 回调在首帧渲染之后才拿到核心锁，靠 Lua 设 video-zoom/pan
+            // 必然先露出「仅封面居中」的一帧再跳到卡片。这里按正方形封面的初始位置静态写死，
+            // 加载后 Lua 的 art_pin 再按实际封面比例/窗口尺寸微调（差异极小，肉眼无感）。
+            // 数值与 MyMPC_ui.lua 的 art_zoom()/art_pan() 同源：ART_LEFT=64，artwork=1100 或 0.86h。
+            double artW = h >= 1000 ? 1100 : h * 0.86;
+            double zoom = Math.Log(artW / h, 2.0);
+            double pan = (64 + artW / 2 - w / 2.0) / artW;
+            double left = (w - artW) / 2 + pan * artW;
+            if (left > 64) left = 64; else if (left < 4) left = 4;
+            pan = (left - (w - artW) / 2) / artW;
+            lines.Add("video-zoom=" + zoom.ToString("0.######", CultureInfo.InvariantCulture));
+            lines.Add("video-pan-x=" + pan.ToString("0.######", CultureInfo.InvariantCulture));
         }
         return string.Join(nl, lines) + nl;
     }
@@ -935,7 +956,11 @@ public static class WritePlanBuilder
         {
             "# 由 MPV 设置 EXE 管理：无封面音频紧凑音乐页 / 空窗，勿手工改动段落名",
             "[no-art]",
-            "profile-cond=p[\"current-tracks/video\"] == nil and p[\"idle-active\"] == false",
+            // 1.2.2：改由 MyMPC_ui.lua 写 user-data/mympc-ui="compact" 判定（无封面纯音频）。
+            // 原条件依赖 current-tracks/video 摘轨时机：退出/切集瞬间抖成 true 会把窗口
+            // 缩回 1200x450/640x360 再关（关闭闪小窗）。track-list 0.02s 就绪，冷启动开窗
+            // 前档位已定；切集时旧档位保持到新文件 playback-restart 一帧切换。
+            "profile-cond=p[\"user-data/mympc-ui\"] == \"compact\"",
             "profile-restore=copy",
             "force-window=yes",
             "geometry=1200x450",
@@ -981,6 +1006,9 @@ public static class WritePlanBuilder
             "fs_clock=" + fsClock,                               // 1.1.6 全屏系统时间：off / left / right，出厂默认左（开）
             "keep_window_size=" + YesNo(d.KeepWindowSize),       // 1.1.6 切集沿用窗口大小，出厂默认关（开时才由 Lua 首集后翻 auto-window-resize）
             "cover_mode=" + SettingsDraft.CoverModeValues[coverMode], // 1.2.1 card=简约音乐卡片 / cover=只显示封面
+            // 1.2.2：档位标记必须落盘——SettingsDraft.LoadFrom 读这个键反推下拉索引，
+            // 1.2.1 只写像素（music_w/h/rx）导致重开程序永远显示「默认（1300×700）」。
+            "music_size=" + SettingsDraft.MusicSizeValues[baseSize],
             "music_w=" + musicW.ToString(CultureInfo.InvariantCulture), // 1.2.1 音乐卡片窗口像素（含右侧加宽）
             "music_h=" + musicH.ToString(CultureInfo.InvariantCulture),
             "music_rx=" + musicRx.ToString(CultureInfo.InvariantCulture),

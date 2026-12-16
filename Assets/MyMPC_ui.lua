@@ -154,8 +154,9 @@ local function wrap2(s, fs, maxw)
     end
     pushline()
     if #lines > 2 then
+        -- 只删 lines[3] 会留下 lines[4..] 的空洞：#lines 仍可能是 4，调用方按 #lines 算行高/排版会错位。
+        for i = #lines, 3, -1 do lines[i] = nil end
         lines[2] = (lines[2] or "") .. "…"
-        lines[3] = nil
     end
     return lines
 end
@@ -237,15 +238,22 @@ local function redraw()
     local line_h = F_TITLE * 1.20
 
     local a = {}
-    -- ① 当前时间
-    a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f\b1%s%s}%s]], x0, H * 0.045, F_TIME, NOTEXT, WHITE, fmt(pos))
-    -- ② 总时长 + 曲序
-    a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f%s%s}%s   %s/%s]], x0, H * 0.27, F_META, NOTEXT, GREY, fmt(dur), idx, cnt)
-    -- ③ 歌名（最多 2 行，每行独立 ASS 事件）
-    for i, ln in ipairs(wrap2(esc(title), F_TITLE, W * 0.60 - x0 - F_TITLE * 0.8)) do
+    -- 1.2.2：标题/时间对调——标题放最上（允许 2 行），总时长+曲序、当前时间顺次下移；
+    -- 标题折成 2 行时按实际行数把下面两项往后推，避免叠字。
+    -- 标题已移到最上方（柱形/格式文字在下方 0.5H 之后），横向不再让出右侧，可按整窗宽折行。
+    local tlines = wrap2(esc(title), F_TITLE, W - x0 * 2)
+    -- ① 歌名（最多 2 行，每行独立 ASS 事件）
+    for i, ln in ipairs(tlines) do
         a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f%s%s}%s]],
-            x0, H * 0.40 + (i - 1) * line_h, F_TITLE, NOTEXT, WHITE, ln)
+            x0, H * 0.045 + (i - 1) * line_h, F_TITLE, NOTEXT, WHITE, ln)
     end
+    local title_bottom = H * 0.045 + (#tlines - 1) * line_h + F_TITLE
+    -- ② 总时长 + 曲序（单行标题时保持原位 0.27H）
+    local meta_y = math.max(H * 0.27, title_bottom + H * 0.04)
+    a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f%s%s}%s   %s/%s]], x0, meta_y, F_META, NOTEXT, GREY, fmt(dur), idx, cnt)
+    -- ③ 当前时间（原 ①，移到原标题位 0.40H；2 行标题时再顺延）
+    local time_y = math.max(H * 0.40, meta_y + F_META + H * 0.06)
+    a[#a + 1] = string.format([[{\an7\pos(%.0f,%.0f)\fs%.0f\b1%s%s}%s]], x0, time_y, F_TIME, NOTEXT, WHITE, fmt(pos))
     -- ④ 进度条（底 + 已播）
     a[#a + 1] = string.format([[{\an7\p1\pos(%.0f,%.0f)%s}m 0 0 l %.0f 0 l %.0f 4 l 0 4{\p0}]], x0, H * 0.85, BARBG, bw, bw)
     a[#a + 1] = string.format([[{\an7\p1\pos(%.0f,%.0f)%s}m 0 0 l %.0f 0 l %.0f 4 l 0 4{\p0}]], x0, H * 0.85, PURPLE, filled, filled)
@@ -290,9 +298,11 @@ local function decide()
         end
     end
     local aid = mp.get_property("aid")
-    -- 「只显示封面」时画面本身就是封面，Lua 不叠任何信息窗。
+    -- 「只显示封面」时，有封面的音频画面本身就是封面，Lua 不叠任何信息窗；
+    -- 但无封面的音频没有东西可铺，退回卡片模式同一套紧凑信息窗（否则只剩 [no-art] 的黑框）。
     -- 音乐页（①e：有封面 或 有歌词的纯音频）激活时同样不要紧凑窗，二者只留一个。
-    no_art = o.cover_mode ~= "cover" and (not has_video) and (aid ~= nil and aid ~= "no")
+    -- 注意：has_video 含封面轨（image=true），无封面音频 has_video=false 才会到 no_art。
+    no_art = (not has_video) and (aid ~= nil and aid ~= "no")
         and not (music_should and music_should())
 
     if no_art then
@@ -371,6 +381,10 @@ local art_hit = {}          -- 列表行命中区 {index, x0, y0, x1, y1}
 local art_sec_on = false
 local art_tab = nil         -- nil = 跟随默认（有歌词→歌词，否则→列表）；"lyric"/"list" = 用户手动选
 local art_has_cover = false
+-- 1.2.2：卡片激活瞬间 osd-dimensions 还停在旧窗口（封面自动适配的 202x180 / 上一档窗口），
+-- 拿它算 pan 和 overlay 分辨率会先画出一帧错位画面，等真实尺寸到位才跳回卡片。
+-- 激活后短时间内先用目标尺寸（music_w x music_h / 无封面 1200x450）排版，实测尺寸到位即交回。
+local art_size_pending_until = nil
 local art_sid_saved = nil   -- 音乐页期间关掉的 sid，退出时原样恢复
 local art_sub_margin_saved = nil  -- 兜底模式下临时推到窗口外的 sub-margin-y
 local HOVERBG = [[\c&H443838&]]   -- hover 淡底 #383844
@@ -633,14 +647,48 @@ end
 
 -- 音乐页激活条件：纯音频 +（有封面 或 有歌词）
 music_should = function()
-    -- 1.2.1「只显示封面」：封面由 mpv 原生铺满窗口，Lua 不画音乐页、不摆位。
-    if o.cover_mode == "cover" then return false end
     if not o.no_art_ui then return false end
     local has_cover, has_real_video, has_audio = scan_tracks()
     if has_real_video or not has_audio then return false end
+    -- 1.2.1「只显示封面」：有封面时封面由 mpv 原生铺满窗口，Lua 不画音乐页、不摆位。
+    -- 1.2.2 补：仅封面模式遇到无封面音频时没有东西可铺，退回卡片模式同一套
+    -- （有歌词照常画歌词页；无歌词则由 decide() 画 1200x450 紧凑信息窗）。
+    if o.cover_mode == "cover" and has_cover then return false end
     return has_cover or (lyric ~= nil and (lyric.fallback or #lyric.lines > 0))
 end
 local art_should = music_should   -- file-loaded 里还有一处旧引用
+
+-- 1.2.2：界面档位由 Lua 统一裁决，写进 user-data/mympc-ui，两个音频 profile 只认这个值：
+--   "cover"   → cover-art.conf 命中（有封面纯音频：卡片 / 仅封面）
+--   "compact" → audio-info.conf 的 [no-art] 命中（无封面纯音频：紧凑音乐页 / 歌词卡）
+--   false     → 视频 / 空闲，两个 profile 都不命中
+-- 根因：profile 原先靠 current-tracks/video/image 判断，该属性要等 file-loaded 才更新
+-- （冷启动实测 0.18s），而 VO 在 0.145s 就照着还没命中的默认尺寸把窗口画出来了 →
+-- 双击打开先闪 1200x450 / 202x180 再跳到最终尺寸。track-list 在 0.02s 就带 image 标记，
+-- 这里改成 track-list 一变就确定档位，profile 在窗口创建前就位；切集时旧档位保持到
+-- 新文件 track-list 出现再一帧切换，中间不再回退成「仅封面」小窗。
+local ui_kind_applied = nil
+local pending_kind = nil   -- 切集期间待切换的档位（false = 视频）；等新文件 playback-restart 再生效
+local hold_visual = false  -- 切集间隙冻结旧画面中
+local function set_ui_kind(k)
+    if ui_kind_applied == k then return end
+    ui_kind_applied = k
+    mp.set_property_native("user-data/mympc-ui", k or false)
+end
+local function ui_kind_for(tl)
+    local has_cover, has_real_video, has_audio = false, false, false
+    for _, t in ipairs(tl or {}) do
+        if t.type == "video" then
+            if t.image or t.albumart then has_cover = true else has_real_video = true end
+        elseif t.type == "audio" then
+            has_audio = true
+        end
+    end
+    if has_real_video then return nil end
+    if has_cover then return "cover" end
+    if has_audio and o.no_art_ui then return "compact" end
+    return nil
+end
 
 -- 封面定位：开=居中基准 + pan 左移到「左边留一点空隙」；关=还原默认。
 -- 不用 align-x=-1 贴死：那样 pan 被覆盖、封面贴窗口左边缘没有空隙。
@@ -751,12 +799,38 @@ local function art_pin(W, H)
     mp.set_property_number("video-pan-x", want)
 end
 
+-- 卡片目标尺寸（与 cover-art / audio-info profile 的 geometry 同源，读 MyMPC.conf 的像素值）
+local function art_expected_dims()
+    if not art_has_cover then return 1200, 450 end
+    local w, h = o.music_w, o.music_h
+    if not w or w <= 0 or not h or h <= 0 then return nil end
+    return w, h
+end
+
+-- 激活后短暂窗口内，真实 osd-dimensions 尚未跟上目标尺寸时返回目标尺寸；到位或超时即交回实测。
+local function art_pending_dims()
+    if not art_size_pending_until then return nil end
+    if mp.get_time() > art_size_pending_until then
+        art_size_pending_until = nil
+        return nil
+    end
+    local tw, th = art_expected_dims()
+    if not tw then return nil end
+    local d = mp.get_property_native("osd-dimensions") or {}
+    if d.w and d.h and math.abs(d.w - tw) <= 2 and math.abs(d.h - th) <= 2 then
+        art_size_pending_until = nil
+        return nil
+    end
+    return { w = tw, h = th }
+end
+
 local function art_position(on)
     mp.set_property("video-align-x", "0")
     mp.set_property("video-align-y", "0")
     mp.set_property_number("video-zoom", on and art_zoom() or 0)
     if on then
-        art_pin()
+        local pd = art_pending_dims()
+        if pd then art_pin(pd.w, pd.h) else art_pin() end
     else
         art_pan_applied = 0
         mp.set_property_number("video-pan-x", 0)
@@ -918,7 +992,8 @@ end
 
 local function art_redraw()
     if not art_on or not aov then return end
-    local dim = mp.get_property_native("osd-dimensions") or {}
+    local pending = art_pending_dims()
+    local dim = pending or (mp.get_property_native("osd-dimensions") or {})
     local W, H = dim.w or o.music_w, dim.h or o.music_h
     if W <= 0 or H <= 0 then return end
     aov.res_x, aov.res_y = W, H
@@ -936,7 +1011,8 @@ local function art_redraw()
     local cover_w = art_has_cover and scaled_cover_w(W, H) or nil
     -- 封面右边界：推算值 + mpv 实测值取大（实测 = osd-dimensions 的 w - mr）
     local cover_right = cover_w and (ART_LEFT + cover_w) or 0
-    local vis = art_has_cover and cover_visible(W) or nil
+    -- 目标尺寸兜底阶段 osd-dimensions 的 ml/mr 还是旧窗口的，不能拿来校准封面右边界
+    local vis = (art_has_cover and not pending) and cover_visible(W) or nil
     if vis then cover_right = math.max(cover_right, vis.x1) end
     local rx = art_rx(W, cover_w, cover_right)
     local RX = art_has_cover and rx or (W * 0.035)
@@ -1183,11 +1259,22 @@ mp.set_mouse_area(0, 0, 0, 0, ART_SECTION)
 mp.observe_property("mouse-pos", "native", function() art_sec_update() end)
 mp.observe_property("playlist-pos", "native", function() art_scroll = nil end)
 
-local function art_stop()
+local function art_stop(keep_visual)
     -- 无条件还原定位属性，不看 art_on：cover-art profile 的 profile-restore=copy
     -- 会在退出 profile 时把「命中时保存的值」写回（正是 art 的 zoom/pan），
     -- 时机晚于 end-file/file-loaded 首判。若这里靠 art_on 标志跳过，视频会被
     -- 永久缩小左移。实测切视频后 zoom/pan 一直是 -0.22/-0.42 就是这个原因。
+    -- 1.2.2：退出进程（end-file reason=quit）传 keep_visual=true：
+    -- 最后一帧保持音乐卡片原样，不还原 zoom/pan、不摘 overlay、不动 sid。
+    -- 否则还原瞬间会先变回「仅封面」再关窗，肉眼能看到一闪。
+    art_size_pending_until = nil
+    if keep_visual then
+        art_on = false
+        if atimer then atimer:kill(); atimer = nil end
+        if art_sec_on then mp.disable_key_bindings(ART_SECTION); art_sec_on = false end
+        mp.set_mouse_area(0, 0, 0, 0, ART_SECTION)
+        return
+    end
     art_position(false)
     art_on = false
     if aov then aov:remove() end
@@ -1218,7 +1305,11 @@ local function art_decide()
             aov = created
         end
         art_has_cover = select(1, scan_tracks())
+        local was_on = art_on
         art_on = true
+        -- 1.2.2：刚激活时 osd-dimensions 还是旧窗口，先用卡片目标尺寸摆位/排版，
+        -- 让 cover-art profile 把窗口开到卡片尺寸后的第一帧就是卡片（否则先闪一帧「仅封面」）。
+        if not was_on then art_size_pending_until = mp.get_time() + 1.0 end
         art_position(true)
         -- 歌词自己解析显示，mpv 的 sub 轨就别再在窗口底部画一遍。
         -- 兜底模式（靠 sub-text）必须保留 sid，否则读不到内容；改为把字幕推到窗口外。
@@ -1245,29 +1336,170 @@ end
 
 -- 封面 image 标志比 file-loaded 晚到（同 RTX 段的坑）：current-tracks 一变就重判
 mp.observe_property("current-tracks", "native", function()
-    mp.add_timeout(0.15, art_decide)
+    if pending_kind ~= nil then return end
+    mp.add_timeout(0.15, function()
+        if pending_kind == nil then art_decide() end
+    end)
+end)
+-- 1.2.2：track-list 比 file-loaded 早 ~150ms（冷启动 0.02s / 切集 ~6ms），
+-- 一出现就定下界面档位：冷启动时 profile 赶在窗口创建前就位；
+-- 切集时旧档位/旧画面一直保持到这一刻，档位真的变了才立刻拆旧界面，同档位等 file-loaded 重画。
+mp.observe_property("track-list", "native", function()
+    local tl = mp.get_property_native("track-list") or {}
+    if tl[1] == nil then return end   -- 切集间隙/退出：保持旧档位不动，等下一个文件或 idle
+    local newk = ui_kind_for(tl)
+    if newk == ui_kind_applied then return end
+    if hold_visual or pending_kind ~= nil or art_on or no_art then
+        -- 切集中且界面档位要变（封面↔视频 / 封面↔无封面紧凑页）：
+        -- 旧画面继续保持到新文件真正开始播放（playback-restart）再一帧切过去，
+        -- 免得旧帧被新 profile 的 geometry/zoom/pan 带偏，或先缩成 202x180 小窗。
+        pending_kind = newk or false
+        return
+    end
+    set_ui_kind(newk)
+end)
+-- 新文件第一帧就绪：把切集期间挂起的档位切换一次性落地
+local size_guard   -- ①f 定义（后面赋值），这里先声明供切集落地后补尺寸守护
+mp.register_event("playback-restart", function()
+    hold_visual = false
+    if pending_kind == nil then return end
+    local k = pending_kind
+    pending_kind = nil
+    set_ui_kind((k == false) and nil or k)
+    if k == "compact" then
+        -- cover-art 的 profile-restore=copy-equal 仍可能把 geometry 冲掉（竞态时值还相等），
+        -- 这里紧跟 user-data 立刻写回，且不能先做同步属性查询
+        -- （get_property_native 会被正在初始化 VO 的 core 阻塞 ~100ms）。
+        mp.set_property("geometry", "1200x450")
+    end
+    art_decide()
+    prefer_internal_audio()
+    load_lyric()
+    decide()
+    -- 与 file-loaded 同样的兜底重判（属性就绪后再画一次，避免首帧文字/尺寸不对）
+    mp.add_timeout(0.2, function() prefer_internal_audio(); load_lyric(); decide(); art_decide() end)
+    if size_guard then
+        for _, t in ipairs({ 0.35, 0.9, 1.6 }) do mp.add_timeout(t, size_guard) end
+    end
+    if k == "compact" then
+        -- 兜底：VO 晚建/尺寸竞态时再压回 1200x450
+        for _, t in ipairs({ 0.03, 0.12, 0.3 }) do
+            mp.add_timeout(t, function()
+                if ui_kind_applied ~= "compact" or mp.get_property_native("fullscreen") then return end
+                local d = mp.get_property_native("osd-dimensions") or {}
+                if not d.w or math.abs(d.w - 1200) > 2 or math.abs(d.h - 450) > 2 then
+                    mp.set_property("geometry", "1200x450")
+                end
+            end)
+        end
+    end
+end)
+-- idle（文件关掉/空窗）时释放档位，让 [no-file] 的 640x360 空窗接管
+mp.observe_property("idle-active", "bool", function(_, v)
+    if v then
+        hold_visual = false
+        pending_kind = nil
+        set_ui_kind(nil)
+    end
 end)
 -- 窗口尺寸变化时重画（res_x/res_y 跟着 osd-dimensions 走）
 mp.observe_property("osd-dimensions", "native", function() if art_on then art_redraw() end end)
 
+-- 1.2.2：关闭播放器时冻结窗口尺寸，消除「先缩回默认小窗再退出」的闪一下。
+-- 根因：quit → core-idle 翻 true → 文件轨被摘 → audio-info.conf 的条件 profile
+-- 在退出前重新求值（[no-art] 写 1200x450 / [cover-art] 的 profile-restore=copy 还原），
+-- VO 真的把窗口改小一次才关。profile-cond 已加 core-idle 门挡掉 [no-art] 重入，
+-- 这里再在 core-idle 翻 true 的瞬间把最后一次有效尺寸写回 geometry，
+-- 把 [cover-art] 还原 / 切集竞态的影响一并压住。正常播放中不改 geometry，
+-- 用户手拖窗口照常；切集时下一首会重新按自身规则开窗。
+local freeze_w, freeze_h
+mp.observe_property("osd-dimensions", "native", function(_, d)
+    if d and d.w and d.h and d.w > 100 and d.h > 100 then
+        freeze_w, freeze_h = d.w, d.h
+    end
+end)
+mp.observe_property("core-idle", "bool", function(_, v)
+    if v and freeze_w and freeze_h then
+        mp.set_property("geometry", string.format("%dx%d", freeze_w, freeze_h))
+    end
+end)
+
 mp.register_event("file-loaded", function()
+    -- 1.2.2：切集换档位（封面↔视频/紧凑页）时，画面继续保持旧 UI 到 playback-restart
+    -- 由上面那个处理函数统一落地；这里若提前跑 art_decide 会先把旧封面拆掉/归零，
+    -- 露出半截错位画面。同档位切集则照常往下走，用新文件数据重画。
+    if hold_visual and pending_kind == nil then
+        local tl = mp.get_property_native("track-list") or {}
+        local newk = ui_kind_for(tl)
+        if newk ~= ui_kind_applied then
+            pending_kind = newk or false
+        else
+            hold_visual = false
+        end
+    end
+    if pending_kind ~= nil then return end
+    -- 1.2.2：art_decide 必须最先跑，别排在 prefer_internal_audio/load_lyric 后面。
+    -- 卡片模式有封面时，首帧会在 cover-art profile 把窗口改成卡片尺寸后立刻渲染；
+    -- 晚几十毫秒才设 zoom/pan 和 overlay，就会先看到一帧「仅封面」居中画面再切卡片。
+    art_decide()
     prefer_internal_audio()
     load_lyric()
     decide()
-    art_decide()
-    mp.add_timeout(0.2, function() prefer_internal_audio(); load_lyric(); decide(); art_decide() end)  -- 兜底：属性初始化完成后再判一次
+    mp.add_timeout(0.2, function()
+        if pending_kind ~= nil then return end
+        prefer_internal_audio(); load_lyric(); decide(); art_decide()
+    end)  -- 兜底：属性初始化完成后再判一次
     -- 再晚一拍兜底：cover-art profile 的 profile-restore=copy 退出时机可能晚于上面两次，
     -- 它会把 art 的 zoom/pan 写回。非音频/无封面页时强制再还原一次，视频画面才不错位。
+    -- 1.2.2：切集/挂起切换期间跳过，否则会把旧卡片正在用的 zoom/pan 提前归零。
     mp.add_timeout(1.0, function()
+        if pending_kind ~= nil or hold_visual then return end
         if not art_should() then art_position(false) end
     end)
 end)
-mp.register_event("end-file", function()
-    no_art = false
-    if ov then ov:remove() end
+mp.register_event("end-file", function(ev)
+    local reason = ev and ev.reason
+    local quitting = reason == "quit"
+    local pos = mp.get_property_number("playlist-pos", -1) or -1
+    local cnt = mp.get_property_number("playlist-count", 0) or 0
+    -- 后面还有没有下一项要播：playlist-next 时 pos 已指向下一项（reason=stop）；
+    -- 自然播完（eof）时 pos 还是当前项，下一项是 pos+1。
+    local continuing = false
+    if not quitting and pos >= 0 and cnt > 0 then
+        if reason == "stop" then continuing = pos < cnt
+        else continuing = (pos + 1 < cnt) end
+    end
     if timer then timer:kill(); timer = nil end
+    -- 画面刷新定时器也停掉：衔接期间不再用空属性/旧数据重画，画面停在最后一帧
+    if atimer then atimer:kill(); atimer = nil end
+    pending_kind = nil   -- 上一段切集若没走到 playback-restart（文件报错等），作废挂起的切换
+    hold_visual = false
     lyric, lyric_path = nil, nil
-    art_stop()
+    if continuing then
+        -- 1.2.2 切集：旧画面原样冻结（overlay / zoom / pan / 窗口尺寸 / 档位都不动），
+        -- 等新文件 track-list 出现（~6ms）决定保留还是挂起切换，playback-restart 一帧落地。
+        -- 同时开 force-window：切到无封面音频（新文件暂无视频轨）时 mpv 不会再拆窗重建，
+        -- 窗口全程不消失。只在切集时开（不在启动时开，否则冷启动会先弹出默认 960x540 窗）。
+        mp.set_property("force-window", "yes")
+        hold_visual = true
+        return
+    end
+    if quitting then
+        -- 退出：保持最后一帧原样到关窗（1.2.2 关闭闪小窗的修法）
+        art_stop(true)
+        return
+    end
+    -- 列表播完（eof）可能立刻退出（idle=once），也可能停在空窗（idle=yes）：
+    -- 先冻结旧画面；0.2s 后还活着说明停在 idle，再正常收尾交给 [no-file]。
+    mp.add_timeout(0.2, function()
+        if mp.get_property_native("idle-active") then
+            no_art = false
+            if ov then ov:remove() end
+            art_stop(false)
+            set_ui_kind(nil)
+            decide()
+        end
+    end)
 end)
 
 -- ============================================================
@@ -1484,7 +1716,7 @@ end
 --   所以在 file-loaded 后的短窗口内主动校正，之后不再干预（用户可自由缩放）。
 --   真视频不动，交给 ①d 的 keep_window_size 用户尺寸。
 -- ============================================================
-local function size_guard()
+size_guard = function()
     if mp.get_property_native("fullscreen") then return end
     -- 「只显示封面」时窗口由 cover-art.conf 的 autofit-larger 决定，别按视频分支清 geometry。
     if o.cover_mode == "cover" and mp.get_property_native("current-tracks/video/image") == true then

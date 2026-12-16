@@ -1,0 +1,202 @@
+# MpvSettings 1.2.2 改动记录（本机开发版）
+
+> 1.2.2 是两个 bugfix：① 1.2.1 新加的「使用简约音乐卡片增加分辨率选项」设置后生效但重开设置程序不回读；
+> ② 关闭 MPV（音频、视频都复现）窗口先缩回默认小窗一闪才退出。
+> 本轮按用户要求：升版 1.2.2 + 记录改动 + 同步本地环境（三处 EXE / 本地配置），**不 commit / push / tag / Release**。
+
+---
+
+## 0. 起因与边界
+
+- 用户报 ①：截图里红框选项选「大（2200×1200）」后 mpv 按 2560×1200 开窗、生效正常，但重开设置程序又显示「默认（1300×700）」。
+- 用户追加 ②：每次关闭 MPV，播音频/视频都会先看到一闪而过的小窗口再退出，要求一并修。
+- 交付：源码 + 本地配置同步 + `--default` 验证；仓库不动。
+- 版本：csproj 四处 `1.2.2` / `1.2.2.0`。
+
+## 1. bugfix ① — music_size 从不写盘导致回读失败
+
+**根因**：`Models/SettingsDraft.cs:930` 从 `script-opts/MyMPC.conf` 读 `music_size` 反推下拉索引，
+但 `Services/WritePlanBuilder.cs` 的 `BuildMyMpcConf()` 从 1.2.1 起只写 `music_w / music_h / music_rx / music_widen`，
+**没有写 `music_size`**。全仓 grep 该键只有读侧一处。每次 LoadFrom 都拿到缺省 `"default"` → 索引 0 →
+界面恒显「默认（1300×700）」。现场生产配置也是 `music_w=2560 / music_h=1200 / music_widen=yes` 且无 `music_size`，与现象一致。
+
+**修法**：`BuildMyMpcConf()` 在 `cover_mode` 之后写一行
+`music_size=default|large`，值取 `baseSize`（= `MusicSizeIndex==1 && MusicSizeInteractive ? 1 : 0`，
+与 `music_w/h/rx` 同源，受同一显示分辨率门控）。不注册新键、不动读侧、不动 Lua。
+`MusicSizeIndex` 1.2.1 已在 `WritePlan.ManagedProps` 与 `uiChanged` 登记表里，diff 链路不用补。
+
+**其它选项审计**：逐项比对读键/写键，无第二个孤儿键。
+`loop-file / loop-playlist / shuffle` 经 `LoopModeKeys[]` 写、`sub-codepage` 经内联 `KeyChange` 写，
+字面 grep 看不到但不是 bug；`fit_ratio` 是老配置兜底读、现值写 `fit90.conf: ratio`；
+`audio-spdif` 只读作提示不写。`deinterlace` 写 `auto/no`、读按 bool，`auto` 落回默认 true 恰好等于「开」，
+属巧合但当前无错。
+
+## 2. bugfix ② — 关闭播放器闪小窗
+
+**实测**：临时配置目录（含 `sws-allow-zimg=no`）跑真 mpv 0.42，msg-level 开 `cplayer=v`，
+记录时间戳 + `osd-dimensions` + profile 事件：
+
+```
+[2.012] QUIT-CMD        path=... dim=1280x720 geo=[]
+[2.016] core-idle=true  path=... dim=1280x720 geo=[]
+[2.016] Applying profile 'no-art'        （[no-art] 条件在退出瞬间重新命中）
+[2.117] Setting option 'geometry' = '1200x450'
+[2.120] Window size changed to: 1200:450 ← 肉眼可见的闪一下
+[2.123] end-file path=[nil]
+```
+
+音频侧是另一条：`[cover-art] profile-restore=copy` 在退出时还原 geometry，
+2560×1200 → 202×180 → 再回 2560×1200，闪得更明显。
+
+**根因**：`quit` 后 core-idle 先翻 true、文件轨被摘，两条条件 profile 在进程退出前的几毫秒里重新求值：
+- `audio-info.conf [no-art]`：`p["current-tracks/video"] == nil and p["idle-active"] == false` 重新成立 → 写 1200x450；
+- `cover-art.conf [cover-art]`：`profile-restore=copy` 还原命中前 geometry。
+两者都让 VO 真的改一次窗口尺寸。
+
+**修法（两处）**：
+1. `WritePlanBuilder.BuildAudioInfo()` 给 `[no-art]` 的 profile-cond 加退出门：
+   `... and (p["playlist-pos"] < 0 or (p["path"] ~= nil and p["core-idle"] == false))`
+   - 冷启动（playlist-pos < 0）：照常命中，初始 1200x450 窗口不变；
+   - 播放中（path 非 nil 且 core-idle=false）：照常命中；
+   - 退出（core-idle=true 且 path 仍在）：不命中；
+   - end-file 之后（path=nil、playlist-pos>=0）：不命中。
+2. `Assets/MyMPC_ui.lua` 加 `core-idle` 观察器：记住最后一次有效窗口尺寸（w/h > 100），
+   core-idle 翻 true 时把该尺寸写回 `geometry`，压住 `[cover-art]` 还原与切集竞态。
+   正常播放中不碰 geometry，用户手拖窗口照常。
+
+**本机实测**（临时目录，真 mpv）：
+
+| 场景 | 关闭时 profile 事件 | 关闭时 VO 尺寸 |
+|---|---|---|
+| 视频 `<测试片名>`（1280×720） | 无 Applying/Restoring | 1280×720 保持 → 退出 |
+| 有封面音频 MP3（2560×1200 + 加宽） | 仅 `[cover-art]` 还原，随即被冻结覆盖 | 2560×1200 保持 → 退出 |
+| 两首 MP3 播放列表切集 | 第二首正常 2560×1200 | 切集尺寸不变 |
+
+修复前同样场景下视频 1280×720 → 1200×450、音频 2560×1200 → 202×180。
+
+## 3. 同步的文件（源码 / 仓库侧）
+
+| 文件 | 改动 |
+|---|---|
+| `MpvSettings.csproj` | 版本 1.2.2 / 1.2.2.0 |
+| `Models/SettingsDraft.cs` | 不动（读侧 1.2.1 已正确） |
+| `Services/WritePlanBuilder.cs` | `BuildMyMpcConf` 加 `music_size`；`BuildAudioInfo` 的 `[no-art]` profile-cond 加退出门 |
+| `Assets/MyMPC_ui.lua` | 加 core-idle 冻结窗口尺寸 |
+| `docs/功能说明.md` | 音乐卡片档位行的落点补 `music_size`；保留用户已有的 MP3 标签段落本次不动 |
+| 本记录 + `docs/development/` 脱敏版 | 新建 |
+
+## 4. 本地环境同步（不进仓库）
+
+- 三处 EXE：publish → `<项目根>\12.mpv\MpvSettings.exe`、生产目录，备份旧 EXE 后再覆盖。
+- 本地配置：`12.mpv\portable_config\audio-info.conf` 与生产同文件按新 profile-cond 更新；
+  `script-opts/MyMPC.conf` 补 `music_size=large`（生产当前是 2200×1200 + 加宽 = 2560×1200）；
+  `scripts/MyMPC_ui.lua` 用新 Assets 覆盖（旧版本就落后于 Assets）。
+
+## 5. 验证
+
+- 临时目录 `--default` 写盘核对 `music_size=default`、新 `[no-art]` profile-cond、Lua 冻结段存在；生产配置不被污染。
+- 真 mpv 关闭实测见第 2 节三行表格。
+- 三处 EXE md5 一致。
+- 未 commit / push / tag / Release。
+
+## 6. 补充修复（同版）：音乐卡片模式 启动/关闭 闪「仅封面」
+
+用户验证 1.2.2 初版：视频、有封面「仅封面」、无封面均正常；仅「音频卡片」双击播放先显示一瞬「仅封面」再切到卡片，关闭反过来（先还原成仅封面再关窗）。
+
+**实测时序（生产配置副本，真 mpv）**：
+- 启动：`file-loaded` 后 Lua 拿核心锁晚约 20ms，VO 先按 `geometry=2200x1200` 渲染封面居中帧（zoom=0/pan=0 或旧 pan），30~40ms 后才被 Lua 改成 `video-zoom=-0.1255 / video-pan-x=-0.4418` 并画卡片 overlay → 肉眼看到「仅封面 → 卡片」。
+- 关闭：`quit` 时文件轨被摘 → `[cover-art]` 条件转 false → `profile-restore=copy` 把 geometry 还原成自动适配的 202x180、zoom/pan 归 0 → VO 渲染缩小居中封面帧；随后 Lua `end-file` 的 `art_stop()` 又还原一次 zoom/pan 并摘 overlay → 末帧变成「仅封面」才关闭。
+
+**修法（3 处）**：
+1. `WritePlanBuilder.BuildCoverArt()` 卡片模式（mode=0）：`geometry` 后追加静态初始 `video-zoom` / `video-pan-x`（与 Lua `art_zoom()/art_pan()` 同源：ART_LEFT=64，artwork = h>=1000?1100:0.86h；pan 按正方形封面计算并把 left 夹在 [4,64]）。profile 应用同刻就带 zoom/pan，首帧直接是卡片位置；非方封面/手动改窗口后由 Lua `art_pin` 按实测修正。
+   - 1300x700 → `video-zoom=-0.217591`、`video-pan-x=-0.473422`
+   - 2200x1200 → `video-zoom=-0.125531`、`video-pan-x=-0.441818`
+2. `Assets/MyMPC_ui.lua`：
+   - `art_decide()` 在卡片+有封面激活时置 `user-data/mympc-cover-card=true`；非退出 `art_stop()` 清 false；退出时保留。
+   - 新增 `art_size_pending_until` 目标尺寸兜底：激活后 1s 内 `osd-dimensions` 仍是旧窗口（202x180）时，art_pin/art_redraw 先按 `music_w x music_h`（无封面 1200x450）排版，真实尺寸到位即交回；避免用旧尺寸算 pan 与 overlay 分辨率。
+   - `file-loaded` 回调把 `art_decide()` 提到最前，减少排队延迟。
+   - `end-file` 读事件 `reason`：`quit` 时 `art_stop(true)` 跳过 `art_position(false)` / `aov:remove()` / `sid` 还原，`ov` 也不摘，末帧保持卡片原样；正常切集/结束仍走完整还原。
+3. `WritePlanBuilder.BuildCoverArt()` 的 `profile-cond` 补 `or p["user-data/mympc-cover-card"] == true`：退出瞬间即使 track 被摘、image 条件转 false，profile 仍保持命中，不触发 `profile-restore=copy`；切视频/正常结束由 Lua art_stop 清 false，行为不变。
+   （试过 `playback-abort == true` 当退出门：mpv 先清 track 触发 profile 重算、后置 playback-abort，晚一拍；实测仍先 restore 再 apply，弃用。）
+
+**实测结果（生产配置副本）**：
+| 场景 | 修复后 |
+|---|---|
+| 封面卡片启动 | profile 应用同刻带 `video-zoom=-0.125531`、`video-pan-x=-0.441818`，首帧 VO `(64,50) 1100x1100` |
+| 封面卡片关闭 | 无 Restoring profile cover-art；窗口不再变 202x180；末帧仍 `(64,50) 1100x1100` |
+| 无封面卡片 | 1200x450 正常 |
+| 仅封面模式 | 行为不变（flag 不置，沿用 image 条件） |
+| 卡片→视频切集 | cover-art 正常还原，视频按 1280x720 打开 |
+| 两首封面歌切集 | 与基线一致（切集瞬间仍有 restore/reapply，不属本次范围） |
+
+**同步**：三处 EXE md5 `1008a272ab762cf3bacdaa060e4e7349`；生产 `cover-art.conf`（2200x1200）与 `12.mpv`（1300x700）由新 EXE 生成；`scripts/MyMPC_ui.lua` md5 `7abaa1faabe423d90d8f90e7d4768a5e` 三处一致；旧 EXE/配置备份在 `<项目根>/_bak_exe_1.2.2_fix_20261216_221146`。
+
+## 7. 补充修复（同版）：双击打开 / 切歌 仍有闪烁（检测文件后再定界面）
+
+用户验证第 6 节后：「双击打开文件还是有闪烁（包括切歌），关闭已修好」。要求：双击时先检测文件、确定界面后再显示；切歌前 100ms 沿用原界面，确定新界面后再一次性切换。
+
+**根因（真 mpv 实测时序）**：
+- 冷启动：`current-tracks/video/image` 要等 `file-loaded`（≈0.18s）才更新；VO 在 ≈0.145s 就按未命中 profile 的默认尺寸开窗 → 先闪 1200x450 / 202x180 再跳到最终尺寸。`track-list` 在 ≈0.02s 就带 `image` 标记。
+- 切歌：`end-file` 后旧 profile 条件抖动触发 `profile-restore=copy` 还原 geometry/zoom/pan；有封面音频 → 无封面音频时新文件暂无视频轨，`force-window=no` 使 VO 被销毁（窗口消失 ~130ms）再重建；且 copy 还原把 geometry 写成空值，重建先按默认 960x540 开窗再弹回 1200x450。
+
+**修法**：
+1. `Assets/MyMPC_ui.lua`：界面档位统一由 Lua 裁决，写 `user-data/mympc-ui`：`"cover"`（有封面纯音频：卡片/仅封面）、`"compact"`（无封面纯音频）、`false`（视频/idle）。`track-list` observer 一出现（冷启动 ≈0.02s）就定档，两个 profile 在 VO 创建前就位；`ui_kind_for()` 按 track-list 的 image/albumart/audio 判定，不再依赖晚到的 current-tracks。
+   - 切集保持旧画面：`end-file`（还有下一项）停定时器、`hold_visual=true` 冻结 overlay/zoom/pan/窗口；`track-list` 出现时若档位不变等 `file-loaded` 重画，档位变了记 `pending_kind` 并保持旧画面到新文件 `playback-restart` 再一帧切换（`set_ui_kind` + `art_decide` + `decide` + 兜底尺寸守护）。
+   - 切集时开 `force-window=yes`（只在 `end-file` continuing 时开，不在启动时开——启动常开 force-window 会先弹出默认 960x540 窗反而造成冷启动闪烁）：切到无封面音频时 mpv 不再拆窗重建。
+   - 切到 compact 时紧跟 `user-data` 立刻写回 `geometry=1200x450`（不先做同步属性查询，`get_property_native` 会被初始化中的 VO 阻塞 ~100ms），再补 0.03/0.12/0.3s 兜底。
+   - 移除 `user-data/mympc-cover-card` 机制（退出冻结改由 `user-data/mympc-ui` 档位 + `art_stop(true)` 负责）。
+2. `WritePlanBuilder.BuildCoverArt()`：`profile-cond` 改为 `p["user-data/mympc-ui"] == "cover"`；`profile-restore=copy` → `copy-equal`（退出时只有值仍等于 profile 写入值才还原：切到 `[no-art]` 已写 1200x450 时不覆盖 geometry，zoom/pan 照常还原，避免 copy 还原成空值导致 960x540 中转帧）。
+3. `WritePlanBuilder.BuildAudioInfo()`：`[no-art]` 的 `profile-cond` 改为 `p["user-data/mympc-ui"] == "compact"`；`[no-file]` 保持 `idle-active == true`。
+
+**实测结果（生产配置副本 1300×700，真 mpv）**：
+| 场景 | 修复后 |
+|---|---|
+| 冷启动有封面音频（卡片） | ≈0.15s 直接以 1300x700 开窗，无 202x180/小窗中间帧 |
+| 冷启动无封面音频 | ≈0.16s 直接 1200x450 |
+| 冷启动视频 | ≈0.19s 直接按视频 1280x720 开窗 |
+| 冷启动「仅封面」模式 | ≈0.15s 直接按封面原始尺寸（测试封面 202x180），无中间帧 |
+| 封面→封面切歌 | 窗口/zoom/pan 全程不变 |
+| 封面→无封面切歌 | 旧画面保持到 1.220s，单步 1300x700→1200x450（无拆窗、无 960x540 帧） |
+| 无封面→封面切歌 | 单步 1200x450→1300x700 |
+| 封面→视频切歌 | 旧卡片保持到 playback-restart，单步 1300x700→1280x720，zoom/pan 归零 |
+| 无封面→视频切歌 | 单步 1200x450→1280x720 |
+| 视频→封面切歌 | 单步 1280x720→1300x700 |
+| 手动 playlist-next（reason=stop） | 同上，切歌正常 |
+| 确认 copy-equal 必要性 | 用 copy 时封面→无封面仍闪 960x540；用 copy-equal 后消失 |
+
+**同步**：publish 新 EXE → `12.mpv\MpvSettings.exe`（md5 `9ae36e0ff31368caeb0913be019dd513`，与 `MpvSettings\publish\MpvSettings.exe` 一致）；`12.mpv\portable_config\cover-art.conf`、`audio-info.conf`、`scripts\MyMPC_ui.lua`（md5 `2d892bde04187dafa5c47737fb485b8d`，与 Assets 一致）由新 EXE 生成/覆盖；旧 EXE 与旧配置备份在 `<项目根>/_bak_exe_1.2.2_fix2_20261216_223700`。未 commit / push / tag / Release。
+## 8. 补充修复（同版）：仅封面模式 + 无封面音频 界面全空（只剩 1200x450 黑框）
+
+用户反馈：第 7 节修完后，配置为「只显示封面」时播放无封面的音频，界面被整个删掉，只有 1200×450 黑框，没有任何显示；要求从卡片模式补回来。
+
+**根因**：`MyMPC_ui.lua` 的 `decide()` 里 `no_art = o.cover_mode ~= "cover" and ...` 把「仅封面」模式整体排除；`music_should()` 又在 `cover_mode == "cover"` 时无条件返回 false。结果仅封面模式下：
+- 有封面音频：mpv 原生渲染封面，正常；
+- 无封面音频：没有封面可铺，[no-art] profile 仍按 `mympc-ui=="compact"` 把窗口开成 1200×450，但 Lua 既不画音乐页也不画紧凑信息窗 → 纯黑框（1.2.1 起就存在，本轮才被用户遇到）。
+
+**修法**（只改 `Assets/MyMPC_ui.lua`，两个 conf 与 EXE 其他逻辑不动）：
+1. `decide()`：去掉 `o.cover_mode ~= "cover" and` 前置条件。`has_video` 已包含封面轨（image/albumart），所以有封面音频仍不会画紧凑窗；无封面音频且未进音乐页时走 `no_art` → 画卡片模式同款紧凑信息窗（时间/时长/标题/进度条/柱形/格式）。
+2. `music_should()`：`if o.cover_mode == "cover" then return false end` 改为 `if o.cover_mode == "cover" and has_cover then return false end`；仅封面模式遇到无封面音频时退回卡片模式同一套：有歌词画歌词页，无歌词画紧凑信息窗。有封面音频仍只显示封面、不叠任何 Lua 画面。
+
+**实测（真 mpv，`cover_mode=cover` + autofit-larger，窗口截图核对）**：
+| 场景 | 修复后 |
+|---|---|
+| 仅封面 + 无封面音频（无歌词） | 1200×450，显示紧凑信息窗（进度条/柱形/格式），不再黑框 |
+| 仅封面 + 无封面音频（有 .lrc 歌词） | 1200×450，显示歌词页（与卡片模式无封面分支一致） |
+| 仅封面 + 有封面音频 | 按封面原始尺寸 240×240 只显示封面，不叠任何信息窗 |
+| 仅封面 有封面↔无封面 切歌 | 240×240 ↔ 1200×450 单步切换，无拆窗 |
+| 卡片模式 + 无封面音频 | 与修复前一致（1200×450 紧凑信息窗） |
+
+**同步**：publish 新 EXE → `12.mpv\MpvSettings.exe`（md5 `f43db4228bc02b1552cd52afc758669a`，与 `publish` 一致）；`12.mpv\portable_config\scripts\MyMPC_ui.lua` md5 `adfb3a374b15841d6236e9b1707d4e54`（与 Assets 一致）。另外发现生产 `12.mpv\portable_config\script-opts\MyMPC.conf` 仍是 12-10 旧文件（缺 `cover_mode`/`music_size`/`music_*` 键），本次由新 EXE 重新生成并同步（`cover_mode=card`、`music_size=default`、`music_w=1300`）。旧 EXE 与旧配置备份在 `<项目根>/_bak_exe_1.2.2_fix3_20261216_225733`。未 commit / push / tag / Release。
+## 9. 补充调整（同版）：紧凑信息窗 标题/时间对调、标题 2 行、放宽截断
+
+用户要求：紧凑信息窗（无封面纯音频的 1200×450 信息窗）把时间和标题位置对调，标题允许 2 行、截断不要那么短。
+
+**改动**（`Assets/MyMPC_ui.lua` 的 `redraw()`）：
+1. 布局对调：标题移到顶部原「当前时间」位（`y=0.045H`，`F_TITLE=0.14H`），当前时间移到原标题位（`y=0.40H`，`F_TIME=0.155H` 粗体）；总时长+曲序保持 `0.27H`。
+2. 标题 2 行 + 流式下移：用 `wrap2` 折行（最多 2 行，超出末行加省略号），按实际行数算 `title_bottom`，`meta_y = max(0.27H, title_bottom + 0.04H)`、`time_y = max(0.40H, meta_y + F_META + 0.06H)`，2 行标题时下面两项顺次下移不叠字（实测 2 行：meta≈0.39H、时间≈0.525H，未压到 0.85H 进度条）。
+3. 放宽标题截断：标题已在上方（右侧柱形/格式文字在 0.5H 以下），横向不再让出右侧，折行宽度由 `0.60W - x0 - 0.8F_TITLE` 放宽到整窗宽 `W - 2*x0`；同一标题从「A Very Very Long / Example Audio…」变为「A Very Very Long Example Audio / Track Title With Many Words.wav」。
+4. 顺手修 `wrap2()` 截断 bug：原来只置 `lines[3]=nil`，会留下 `lines[4..]` 的空洞，`#lines` 仍返回 4 → 按 `#lines` 算行数的排版会错位；改为从尾部删到只剩 2 行再加省略号。
+
+**实测（真 mpv 窗口截图，1200×450）**：短标题（1 行）/ 长标题带空格（2 行不叠字、完整显示）/ 超长无空格（按字符折 2 行 + 省略号）均正常；卡片模式音乐页的 `wrap2` 调用不受影响。
+
+**同步**：publish 新 EXE → `12.mpv\MpvSettings.exe`（md5 `02b70ae5a109c7c0ea7573892fe8f23c`，与 publish 一致）；`scripts\MyMPC_ui.lua` md5 `294516e3ca6d9e2744dcd158b7295c20`（与 Assets 一致、与 EXE 内嵌一致）；备份 `<项目根>/_bak_exe_1.2.2_fix4_20261216_230450`。未 commit / push / tag / Release。
