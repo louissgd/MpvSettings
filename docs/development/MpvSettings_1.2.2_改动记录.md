@@ -263,4 +263,17 @@
 - **实测**：生产配置副本（含 `sws-allow-zimg=no`）跑真 mpv 0.42，`vo=gpu`（`gpu-next` 下 `screenshot window` 会崩，取证用 gpu）、`--geometry=1280x720`、`--pause` 打开上述测试片，抓屏确认：顶栏左侧显示完整文件名（含后缀），右侧四按钮未被挤占，底栏仍是文件属性标题（符合预期，用户就是要两处不一样）。日志 grep `Lua error` / `unknown key` / `[error]`：仅一条既有的 `script-opts/MyMPC.conf:9 unknown key 'music_size'`（与本次改动无关）。
 - **`--default` 回归**：临时完整配置副本跑 `MpvSettings.exe --config-dir=<临时目录> --default`，退出码 0；写回的 `scripts\osc.lua` 含 `wc_filename` 且与 `Assets\osc.lua`（LF 口径）逐字节一致，md5 `72c7ca059fbd5a3daac7c7602d2dc19f`；生产配置未动。
 - **同步产物**：三处 EXE md5 `a18f6883d53e7995b667b3f9c988d8ac`（803,030 B，含新内嵌资产，`grep -a wc_filename` 命中）；三处 `osc.lua` 写盘 LF 版 md5 `fca2be8d024e2ff4da832df0e4278ada`（`Assets` 仓库版是 CRLF，md5 `b0ed440cf459953fa65df4cdfb9e4969`，`WritePlanBuilder` 内嵌读取时统一转 LF）。旧 EXE / 旧 `osc.lua` 备份 `<项目根>\_bak_oscname_20261219_001749\`。
-- **版本/仓库**：`csproj` 仍 1.2.2 / 1.2.2.0，未 commit / push / tag / Release。
+- **版本/仓库**：`csproj` 仍 1.2.2 / 1.2.2.0，不升版；强制更新发版见第 14 节。
+
+## 14. 强制更新 v1.2.2（2026-12-19 00:25，不升版）
+
+用户确认第 13 节功能（正常文件名 + 超长名两种实测）后要求「强制更新 1.2.2 的仓库，传新的 EXE」：版本号保持 1.2.2 / 1.2.2.0，提交改动、强制移动 tag、替换已有 Release 正文与资产、更新 KB。
+
+- **提交**：`cbb0902`「1.2.2：改版 OSC 顶栏左侧显示当前文件名（含后缀）」，2 文件：`Assets/osc.lua`、`docs/development/MpvSettings_1.2.2_改动记录.md`（第 13 节）。已推 `origin/main`。
+- **tag**：annotated `v1.2.2` **强制移动**：对象 `805ab3e`（指向 `38e27f7`）→ **`b237ff8`**（指向 `cbb0902`），`git push -f origin refs/tags/v1.2.2`；远端 `refs/tags/v1.2.2` = `b237ff8adfbc3b2c03da7ba927d1ac6e064daf5a`。
+- **发版前验收**：第 13 节两项实测（正常名 + 超长名截断、按钮不遮挡）通过；脱敏扫描 0 命中；三处 EXE 同哈希 `a18f6883…`；临时完整配置副本 `--config-dir --default` 退出码 0、写回 `osc.lua` 与 Assets 逐字节一致（见第 13 节）；无 mpv 残留进程。
+- **Release**（id `484995318`，REST API，未用 `gh`）：
+  - `PATCH /releases/484995318` 更新正文：在「本次改动」补一条「改版 OSC 顶栏左侧显示当前文件名（含后缀）」；本地 `_release_1.2.2.md` 已同步，回读正文与本地逐字符一致（1560 字符）。
+  - 删除旧资产 id `891151017` → 新资产 id **`901959236`**：`MpvSettings.exe`，**803,030 B**，md5 `a18f6883d53e7995b667b3f9c988d8ac`，sha256 `b95baa25f803dba853d8f71cabf33d1401f774d360d655d63d501e7c4ec1f47b`。
+  - 下载回读：API 资产端点下载后 `cmp` 与 `publish/` 逐字节一致、md5/sha256 全匹配。
+- **KB**：`KB\90-记忆\MEMORY.md` 同步一条强更结论。版本仍 1.2.2 / 1.2.2.0。
