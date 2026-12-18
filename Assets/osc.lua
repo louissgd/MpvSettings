@@ -185,6 +185,9 @@ local osc_styles = {
     -- MyMPC 增量：窗口按钮底纹（box 元素的填充色，透明度靠 layout.alpha[1] 动态改）
     WinCtrlBg = '{\\blur0\\bord0\\shad0\\1c&HFFFFFF&}',
     WinCtrlBgRed = '{\\blur0\\bord0\\shad0\\1c&H1C2BC4&}',
+    -- MyMPC 增量：顶栏左侧文件名（含后缀），读 filename 属性而不是 media-title。
+    -- 与右侧窗口按钮同色系（白字黑边），字号取 16，比按钮（fs20）小一号。
+    WinCtrlTitle = '{\\blur0\\bord0.5\\1c&HFFFFFF&\\3c&H000000&\\fs16\\fn' .. user_opts.font .. '}',
     elementDown = '{\\1c&H999999&}',
     elementHighlight = '{\\blur1\\bord1\\1c&HFFC033&}',
 }
@@ -1942,6 +1945,29 @@ function window_controls()
     lo.geometry = second_geo
     lo.style = osc_styles.WinCtrl
     lo.alpha[3] = 0
+
+    -- MyMPC 增量：顶栏左侧显示当前文件名（含后缀）。
+    -- 底栏 title 走 ${media-title}（文件元数据里的标题），和磁盘文件名经常不一致；
+    -- 顶栏这块固定读 filename 属性，永远显示实际文件名（含扩展名）。
+    -- 只占 titlebox（右侧四按钮左边那块），fit_text_px 按 playres 宽度截断，
+    -- 不压到控制区；悬浮给完整文件名作提示。
+    do
+        local maxw = math.max(0, titlebox_w - 24)
+        ne = new_element('wc_filename', 'button')
+        ne.content = function ()
+            local n = mp.get_property('filename') or ''
+            n = n:gsub('\n', ' '):gsub('{', '\\{')
+            return fit_text_px(n, maxw, 16)
+        end
+        ne.visible = maxw >= 80
+        ne.tooltip_style = osc_styles.Tooltip
+        ne.tooltipF = function () return mp.get_property('filename') or '' end
+        lo = add_layout('wc_filename')
+        lo.geometry = {x = titlebox_left + 12, y = button_y, an = 4,
+                       w = maxw, h = wc_geo.h}
+        lo.style = osc_styles.WinCtrlTitle
+        lo.alpha[3] = 0   -- 黑边不透明（和右侧窗口按钮口径一致，默认 255 会把描边抹掉）
+    end
 
     -- MyMPC 增量：每个按钮配一个 box 元素当底纹。
     -- 用 box 而不是手写 \pos 事件：box 由 osc 按 geometry 自己绘制（和 seekbarbg 同一套），

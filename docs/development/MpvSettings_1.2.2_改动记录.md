@@ -250,3 +250,17 @@
   - 删除旧资产 id `891027749`（800,470 B）→ 新资产 id **`891151017`**：`MpvSettings.exe`，**801,494 B**，md5 `2ea90c52ae71fc7cfab06603db8a6932`，sha256 `4fdd20062b99b7db6fea88951c6f454eedbb430405b3d8fb234dd5ca97b3d187`。
   - 下载回读：直连 `releases/download/v1.2.2/MpvSettings.exe` 两次返回 curl 56/52（网络抖动），改用 API 资产端点 `Accept: application/octet-stream` 下载回读，`cmp` 与 `publish/` 逐字节一致、md5/sha256 一致。
 - 三处 EXE 同哈希 `2ea90c52…`；两份 `MyMPC_ui.lua` 同哈希 `acbce616f5ec572ea7f726633644c564`；备份 `<项目根>\_bak_exe_1.2.2_postfix1_20261216_233259`。`csproj` 仍 1.2.2 / 1.2.2.0。
+
+## 13. 补充功能（1.2.2 本地落地，2026-12-19，不升版）：改版 OSC 顶栏左侧显示文件名（含后缀）
+
+- **需求**：用户发现底栏 title 走 `${media-title}`，显示的是文件属性里的标题（实测 `<测试片名>` 显示为片名而非文件名），和磁盘文件名不一致；要求在顶栏右侧四按钮左边显示真实文件名（含后缀）。
+- **用户判断核对**：「MpvSettings 应该不用改，只改 MPV 配置就行吧?」——一半对。C# 源码（`Models/SettingsDraft.cs` / `WritePlan` / `WritePlanBuilder` / `Views`）确实不用动，本功能不加 GUI 开关、不写新配置键；但 `osc.lua` 是 EXE 内嵌资产，**必须重编 EXE** 替换三处，否则设置程序下次点「应用」会用 EXE 里的旧脚本覆盖生产目录的新脚本（2026-11-24 铁律）。
+- **实现**（只改 `Assets/osc.lua`）：
+  1. `osc_styles` 新增 `WinCtrlTitle`（白字黑边、`fs16`、跟随 `user_opts.font`），比窗口按钮 `fs20` 小一号。
+  2. `window_controls()` 里 `maximize` 之后、`add_wc_bg` 之前加 `wc_filename` 元素：`content` 读 `mp.get_property('filename')`（mpv 的 `filename` 属性天然含后缀、不含路径，正好绕开 `media-title`），换行转空格、`{` 转义，再用现成的 `fit_text_px(n, maxw, 16)` 按 `titlebox_w - 24` 截断，超长出省略号；`tooltipF` 给完整文件名。
+  3. 几何：`x = titlebox_left + 12`、`y = button_y`、`an = 4`（左中），只占 `titlebox`（`playresx - 184` 左侧那块），右侧四按钮位置不动；`maxw >= 80` 才显示（极窄窗不画）；`lo.alpha[3] = 0` 让黑边不透明（默认 255 会把描边抹掉，与窗口按钮同口径）。
+  4. 显隐完全跟随 `window_controls()` 既有条件（`border=no` 或全屏才画，hover 唤出 OSC 时一起出现），不碰 idle 分支、不碰音乐页热区。
+- **实测**：生产配置副本（含 `sws-allow-zimg=no`）跑真 mpv 0.42，`vo=gpu`（`gpu-next` 下 `screenshot window` 会崩，取证用 gpu）、`--geometry=1280x720`、`--pause` 打开上述测试片，抓屏确认：顶栏左侧显示完整文件名（含后缀），右侧四按钮未被挤占，底栏仍是文件属性标题（符合预期，用户就是要两处不一样）。日志 grep `Lua error` / `unknown key` / `[error]`：仅一条既有的 `script-opts/MyMPC.conf:9 unknown key 'music_size'`（与本次改动无关）。
+- **`--default` 回归**：临时完整配置副本跑 `MpvSettings.exe --config-dir=<临时目录> --default`，退出码 0；写回的 `scripts\osc.lua` 含 `wc_filename` 且与 `Assets\osc.lua`（LF 口径）逐字节一致，md5 `72c7ca059fbd5a3daac7c7602d2dc19f`；生产配置未动。
+- **同步产物**：三处 EXE md5 `a18f6883d53e7995b667b3f9c988d8ac`（803,030 B，含新内嵌资产，`grep -a wc_filename` 命中）；三处 `osc.lua` 写盘 LF 版 md5 `fca2be8d024e2ff4da832df0e4278ada`（`Assets` 仓库版是 CRLF，md5 `b0ed440cf459953fa65df4cdfb9e4969`，`WritePlanBuilder` 内嵌读取时统一转 LF）。旧 EXE / 旧 `osc.lua` 备份 `<项目根>\_bak_oscname_20261219_001749\`。
+- **版本/仓库**：`csproj` 仍 1.2.2 / 1.2.2.0，未 commit / push / tag / Release。
