@@ -170,4 +170,10 @@ end
 ## 10. 发版记录（v1.2.3，2026-12-23）
 
 - 提交内容：`Assets/osc.lua`、`Assets/MyMPC_playlist.lua`、`Assets/MyMPC_ui.lua`、`MainWindow.xaml.cs`、`Models/SettingsDraft.cs`、`Models/WritePlan.cs`、`MpvSettings.csproj`、`Services/ConfigLocator.cs`、`Services/WritePlanBuilder.cs`、`Services/WatchLaterService.cs`、`Views/AudioView.xaml`、`Views/PlaybackView.xaml`、`Views/PlaybackView.xaml.cs`、`docs/功能说明.md`、`docs/development/MpvSettings_1.2.3_改动记录.md`。
-- 版本：`csproj` 1.2.3 / 1.2.3.0；tag `v1.2.3`；Release 资产 `MpvSettings.exe`（812,246 B，md5 `631c550c32254757b23cbb99355ad66d`）。
+- 提交：`4dee965`「1.2.3：切集保留播放进度、清理已存进度按钮、声道 5.1/7.1 与独占输出、窗口置顶开关」，15 文件（+461 / −18），已推 `origin/main`。
+- 版本：`csproj` 1.2.3 / 1.2.3.0；annotated tag `v1.2.3`（tag 对象 `70573d8`，指向 `4dee965`），已推远端。
+- 发版前验收：脱敏扫描 0 命中；`dotnet build -c Release` 0 警告 0 错误；`dotnet publish` 三处 EXE 同哈希 `631c550c32254757b23cbb99355ad66d`（812,246 B）；临时配置副本跑 `--config-dir=<临时配置目录> --default --keep-registry` 退出码 0（写回 `save-position-on-quit=no`、`resume-playback=no`、`audio-exclusive=no`、`audio-channels=auto`，`osc.lua` 含 3 处 `save_watch_later_before_switch`）；生产配置未动。
+- **Release**（REST API，未用 `gh`）：
+  - Release id **`494709861`**，tag `v1.2.3`，正文 `_release_1.2.3.md` 回读逐字符一致（1322 字符）。
+  - 资产 id **`928482019`**：`MpvSettings.exe`，**812,246 B**，md5 `631c550c32254757b23cbb99355ad66d`，sha256 `25a930b6e69c3d63c5e1e81aa0cef259d12e7ad8810d8dca58e4d70e54b01e4e`。
+  - 下载回读：API 资产端点下载后 `cmp` 与 `publish/` 逐字节一致，md5 / sha256 全匹配。
