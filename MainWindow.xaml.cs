@@ -609,6 +609,67 @@ public partial class MainWindow : Window
             r.Failed == 0);
     }
 
+    // ==================== 1.2.3 播放进度清理（独立按钮，与「保留播放进度」开关无关） ====================
+
+    /// <summary>清理 watch_later 里已保存的播放进度。只删文件、不改设置；开关状态保持原样。</summary>
+    public void ClearWatchLater()
+    {
+        string dir = _locator.WatchLaterDir;
+        if (string.IsNullOrEmpty(dir))
+        {
+            NoticeWindow.Inform(this,
+                "MPV 简单设置 · 清理播放进度",
+                "找不到进度目录",
+                "配置目录不可用，无法定位 watch_later。",
+                Array.Empty<string>(),
+                false);
+            return;
+        }
+
+        var stat = WatchLaterService.Stat(dir);
+        if (stat.IsEmpty)
+        {
+            NoticeWindow.Inform(this,
+                "MPV 简单设置 · 清理播放进度",
+                "没有已保存的播放进度",
+                "watch_later 目录是空的，无需清理。",
+                new[] { "进度目录：" + dir },
+                true);
+            return;
+        }
+
+        bool yes = NoticeWindow.Confirm(this,
+            "MPV 简单设置 · 清理播放进度",
+            "确认删除 " + stat.Files + " 个进度文件？",
+            "共 " + FormatBytes(stat.Bytes) + "，位于：" + dir,
+            new[]
+            {
+                "删除后所有视频 / 音频都从头播放；任何设置都不受影响。",
+                "「保留播放进度」开关保持原样；开着的话，之后再播放 / 关闭仍会重新记录。",
+                "正在播放的 mpv 已把当前进度读进内存，关掉它时可能把当前文件的进度再写回来。",
+            }, okLabel: "确认清理");
+        if (!yes) return;
+
+        var r = WatchLaterService.Purge(dir);
+        var details = new List<string>
+        {
+            "已删除 " + r.Deleted + " 个文件，释放 " + FormatBytes(r.FreedBytes),
+        };
+        if (r.Failed > 0)
+            details.Add(r.Failed + " 个文件被占用或被拒绝访问，关掉播放器后可再清理一次");
+
+        NoticeWindow.Inform(this,
+            "MPV 简单设置 · 清理播放进度",
+            r.Failed == 0 ? "清理完成" : "部分文件被清理",
+            r.Deleted > 0 ? "已保存的进度已清除，下次打开从头播放。" : "没有文件被删除。",
+            details,
+            r.Failed == 0,
+            "进度清理不改变任何设置；下次打开文件即从头播放。");
+    }
+
+    private static string FormatBytes(long bytes)
+        => bytes < 1024 ? bytes + " B" : (bytes / 1024.0).ToString("0.#") + " KB";
+
     public void BackupImport()
     {
         string dir = BackupDir;

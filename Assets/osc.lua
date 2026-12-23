@@ -2267,6 +2267,15 @@ function osc_init()
     local have_ch = (mp.get_property_number('chapters', 0) > 0)
     local loop = mp.get_property('loop-playlist', 'no')
 
+    -- 切集前先保存当前进度：mpv 只在退出 / loadfile replace 时写 watch-later，
+    -- playlist-next / playlist-prev 切集不写（player/command.c 的 playlist_next_prev 无写入）。
+    -- 只在设置页「保留播放进度」开启（save-position-on-quit=yes）时生效。
+    local function save_watch_later_before_switch()
+        if mp.get_property_native('options/save-position-on-quit') then
+            mp.commandv('write-watch-later-config')
+        end
+    end
+
     local ne
 
     -- playlist buttons
@@ -2277,6 +2286,7 @@ function osc_init()
     ne.enabled = (pl_pos > 1) or (loop ~= 'no')
     ne.eventresponder['mbtn_left_up'] =
         function ()
+            save_watch_later_before_switch()
             mp.commandv('playlist-prev', 'weak')
         end
     ne.eventresponder['mbtn_right_up'] =
@@ -2289,6 +2299,7 @@ function osc_init()
     ne.enabled = (have_pl and (pl_pos < pl_count)) or (loop ~= 'no')
     ne.eventresponder['mbtn_left_up'] =
         function ()
+            save_watch_later_before_switch()
             mp.commandv('playlist-next', 'weak')
         end
     ne.eventresponder['mbtn_right_up'] =

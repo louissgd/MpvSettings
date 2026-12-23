@@ -1201,6 +1201,14 @@ local function art_wheel(up)
     art_redraw()
 end
 
+-- 切集前保存当前进度：mpv 只在退出 / loadfile replace 时写 watch-later，音乐页列表点选（playlist-play-index）不写。
+-- 只在设置页「保留播放进度」（save-position-on-quit=yes）开启时生效。
+local function save_watch_later_before_switch()
+    if mp.get_property_native("options/save-position-on-quit") then
+        mp.commandv("write-watch-later-config")
+    end
+end
+
 -- 点击：先测两个按钮（切 tab），再测列表行（跳到该首）
 local function art_click()
     if not art_on then return end
@@ -1216,6 +1224,7 @@ local function art_click()
     end
     for _, h in ipairs(art_hit) do
         if mx >= h.x0 and mx <= h.x1 and my >= h.y0 and my <= h.y1 then
+            save_watch_later_before_switch()
             mp.commandv("playlist-play-index", tostring(h.index - 1))
             return
         end

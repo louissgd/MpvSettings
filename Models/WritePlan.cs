@@ -213,7 +213,7 @@ public sealed class DraftBaseline
         "HwdecIndex", "HwdecCustom", "Deinterlace", "LoopModeIndex", "AutoPlaylist", "SavePosition", "SkipDiscMenu",
         "CloseAfterPlay", "CoverModeIndex", "WidenMusicPanel", "MusicSizeIndex", "CoverOriginal", "CoverMax",
         "SubsMatchOsLanguage", "SubsFallbackForced", "SubAutoReload", "OsdProgress",
-        "FsClock", "FsClockPosIndex", "KeepWindowSize", "SubCodepage", "SubCodepageCustom",
+        "FsClock", "FsClockPosIndex", "KeepWindowSize", "AlwaysOnTop", "SubCodepage", "SubCodepageCustom",
         "CustomOsc", "OscInfo",
         "NoArtUi", "FitRatio", "AllowMultiInstance",
         // 页 A 弹窗「字幕样式」（只写 SRT 等纯文本；sub-ass-override=no 保护 ASS/SUP）
@@ -228,7 +228,7 @@ public sealed class DraftBaseline
         "ShaderSelection",
         // 页 C（VolumeCap100 / ExternalAudioAuto 是新增的，漏登记会让每次保存都当成「改过」）
         "AfEnabled", "BassMaxEnabled", "VolumeCap100", "ExternalAudioAuto", "Bass", "Treble", "Drive", "PresetIndex",
-        "AudioChannelsIndex", "AudioChannelsCustom",
+        "AudioChannelsIndex", "AudioChannelsCustom", "AudioExclusive",
         // 页 D
         "ShotFormatIndex", "ShotFormatCustom", "ShotDirIndex", "ShotDirPath", "HighBitDepth",
     };

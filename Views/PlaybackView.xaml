@@ -23,8 +23,14 @@
                 <controls:OptionRow Title="同目录播放列表" Description="双击视频按文件名相关性加入，只含视频；双击音频自动加入同目录所有音频，只含音频">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AutoPlaylist, Mode=TwoWay}" />
                 </controls:OptionRow>
-                <controls:OptionRow Title="保留播放进度" Description="下次打开同一个文件时从上次的位置继续播放">
-                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding SavePosition, Mode=TwoWay}" />
+                <controls:OptionRow Title="保留播放进度" Description="下次打开同一个文件时从上次的位置继续播放；关闭 = 不存也不读">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Content="清理已存进度" Style="{StaticResource GhostButton}" Margin="0,0,24,0"
+                                MinWidth="104" Height="30" VerticalAlignment="Center"
+                                Click="ClearWatchLater_Click" />
+                        <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding SavePosition, Mode=TwoWay}"
+                                  VerticalAlignment="Center" />
+                    </StackPanel>
                 </controls:OptionRow>
                 <controls:OptionRow Title="跳过 DVD/蓝光原盘菜单" Description="打开时直接播正片，不进原盘菜单。默认关闭 = 进菜单（同 DVD/蓝光播放机），对 IFO、index.bdmv、dvd:// 与 ISO 都生效。含 JAR 的蓝光（BD-J 菜单）不受此开关影响，一律直接播正片">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding SkipDiscMenu, Mode=TwoWay}" />
@@ -50,6 +56,9 @@
                 </controls:OptionRow>
                 <controls:OptionRow Title="显示更多信息" Description="在改版 OSC 空白处显示更多播放文件信息，不够显示时自动隐藏，使用改版 OSC 时默认开启">
                     <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding OscInfo, Mode=TwoWay}" IsEnabled="{Binding CustomOsc}" />
+                </controls:OptionRow>
+                <controls:OptionRow Title="窗口置顶" Description="默认关闭。打开后播放器窗口始终显示在其它窗口之上；改版 OSC 右上角的图钉按钮仍可在播放时临时切换置顶（只改运行时状态，不写这个开关）。改动需重启播放器生效">
+                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AlwaysOnTop, Mode=TwoWay}" />
                 </controls:OptionRow>
             </StackPanel>
         </controls:SettingCard>

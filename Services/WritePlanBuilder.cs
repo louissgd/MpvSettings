@@ -164,6 +164,12 @@ public static class WritePlanBuilder
         // 若直接写 no，首次开窗会停在 mpv 的默认 960×540（本机实测）。
         // 开关状态在 script-opts/MyMPC.conf 的 keep_window_size（出厂默认 no），不写这个键的 no。
         Put(MpvLabel, mpvPath, m, "auto-window-resize", "yes", "KeepWindowSize");
+        // 1.2.3：窗口置顶（mpv.conf: ontop，独立开关，出厂默认关）。只管启动时是否置顶；
+        // 改版 OSC 右上角图钉只用 cycle ontop 切运行时属性，不写这个键，两边不冲突。
+        // 出厂态 = 没有这一行（缺键即 mpv 默认 no）：干净配置上 --default 不追加 ontop=no，
+        // 保持与模板一致；只有盘上已有该键、或用户打开开关时才写。
+        if (m.Has("ontop") || d.AlwaysOnTop)
+            Put(MpvLabel, mpvPath, m, "ontop", YesNo(d.AlwaysOnTop), "AlwaysOnTop");
         // 1.1.5：播放完成后关闭播放器。idle=once（默认）= 播完退出进程，idle=yes = 播完留窗。
         // 与 setting.ahk 的 Button10（MpvSyncGlobal）写的是同一个键、同一套值，两条入口互通。
         // 用 Put 而不是 PutOrFill：模板里恒有这一行，用户手上的老配置也都有；
@@ -177,6 +183,26 @@ public static class WritePlanBuilder
         // 开关本身落到 script-opts/MyMPC_autolist.conf 的 enabled，见下方写回。
         PutOrFill(MpvLabel, mpvPath, m, "autocreate-playlist", "no", "AutoPlaylist");
         Put(MpvLabel, mpvPath, m, "save-position-on-quit", YesNo(d.SavePosition), "SavePosition");
+        // 1.2.3：save-position-on-quit 只管「写盘」，旧条目能不能读回来由 resume-playback 决定
+        // （mpv 默认 yes，options.c position_resume=true；configfiles.c 在 position_resume=false 时直接 return）。
+        // 只关保存不关读取时，关掉开关后旧条目仍会续播一次，且载入成功就被 loadfile.c:2078 删掉。
+        // 所以两个键成对按开关写；不靠切开关才写——盘上缺键或与开关不一致时也补齐/纠正，
+        // 这样关开关的旧配置（如 12.mpv 的 save-position-on-quit=no）在下次应用时自动补上 resume-playback=no。
+        string resumePlayback = YesNo(d.SavePosition);
+        bool resumeMissing = !m.Has("resume-playback");
+        bool resumeMatched = !resumeMissing &&
+            string.Equals((m.Get("resume-playback") ?? string.Empty).Trim(), resumePlayback, StringComparison.OrdinalIgnoreCase);
+        if (!resumeMatched)
+        {
+            plan.For(MpvLabel, mpvPath).Changes.Add(new KeyChange
+            {
+                Key = "resume-playback",
+                To = resumePlayback,
+                From = resumeMissing ? string.Empty : m.Get("resume-playback"),
+                Append = resumeMissing,
+                Group = "播放进度",
+            });
+        }
         // 1.1.0：跳过 DVD/蓝光原盘菜单。写的是 mpv.conf 的全局 disc-menu（缺键补齐）：
         // 该键只被 stream_dvdnav / stream_bluray 读取，普通视频不受影响，所以不需要
         // 再维护按扩展名匹配的 profile。含 JAR 的蓝光由 mpv 侧按 bdj_detected 强制跳菜单，
@@ -464,6 +490,19 @@ public static class WritePlanBuilder
             }
         }
         bool wantDownmix = string.Equals(effectiveChannels, "stereo", StringComparison.OrdinalIgnoreCase);
+
+        // 1.2.3：独占输出（mpv.conf: audio-exclusive，出厂默认关）。配合声道输出 5.1 / 7.1 才能
+        // 绕过系统混音器拿到原始多声道（2026-12-20 真 mpv 实测：Realtek USB 扬声器独占 + 7.1 →
+        // 8ch s32、+ 5.1 → 6ch s32，共享模式即使写 7.1 也被系统降到 2ch float）。
+        // 出厂态 = 没有这一行（缺键即 mpv 默认 no）：干净配置上 --default 不追加 audio-exclusive=no；
+        // 只有盘上已有该键、或用户打开开关时才写（关掉已有 yes 时写显式 no）。
+        if (m.Has("audio-exclusive") || d.AudioExclusive)
+            Put(MpvLabel, mpvPath, m, "audio-exclusive", YesNo(d.AudioExclusive), "AudioExclusive");
+        string chTrim = (effectiveChannels ?? string.Empty).Trim();
+        if (!d.AudioExclusive &&
+            (string.Equals(chTrim, "5.1", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(chTrim, "7.1", StringComparison.OrdinalIgnoreCase)))
+            plan.Warnings.Add($"声道输出选了 {chTrim} 但「独占输出」关闭：共享模式下系统混音器会按扬声器布局降混，多声道出不来；要原始多声道请同时打开「音频 → 独占输出」");
 
         // 音量上限 100%（2026-11-16 用户要求）：音效驱动 1.0 自身增益已经足够，再叠超过 100%
         // 的软件音量只会削波破音，所以出厂就压上限。

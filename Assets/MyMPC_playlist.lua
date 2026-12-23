@@ -1,6 +1,7 @@
 -- MyMPC_playlist.lua —— 播放列表浮层（右键菜单「打开播放列表」呼出）
 --
--- 只做三件事：读 playlist、拼「序号 + 文件名」、交给 mpv 自带的 input.select 渲染。
+-- 做这几件事：读 playlist、拼「序号 + 文件名」、交给 mpv 自带的 input.select 渲染；
+-- 并接管 mpv 默认的切集快捷键（先存进度再切换，见文件末尾）。
 -- 不自己画 OSD：select 浮层自带滚动、上下键、PgUp/PgDn、鼠标点击、Esc 关闭，
 -- 外观与右键菜单同源（console.lua 渲染），不用再维护一套 ass-events 布局。
 --
@@ -12,6 +13,14 @@
 local mp = require("mp")
 local input = require("mp.input")
 local utils = require("mp.utils")
+
+-- 切集前保存当前进度：mpv 只在退出 / loadfile replace 时写 watch-later，playlist-* 切集不写。
+-- 只在设置页「保留播放进度」（save-position-on-quit=yes）开启时生效。
+local function save_watch_later_before_switch()
+    if mp.get_property_native("options/save-position-on-quit") then
+        mp.commandv("write-watch-later-config")
+    end
+end
 
 -- 只留文件名（去掉目录）；网络流保持原样，避免把整条 URL 当文件名
 local function display_name(path)
@@ -54,6 +63,7 @@ local function open()
         submit = function(index)
             -- 点的是当前项就只关列表，不重新 loadfile（避免画面闪一下）
             if index ~= pos + 1 then
+                save_watch_later_before_switch()
                 mp.commandv("playlist-play-index", index - 1)
             end
         end,
@@ -61,3 +71,22 @@ local function open()
 end
 
 mp.register_script_message("playlist", open)
+
+-- 默认快捷键切集：mpv 内置默认绑定（编译进二进制）里 > < ENTER NEXT PREV 与鼠标侧键
+-- 直连 playlist-next/prev，不经过本脚本，切集不写 watch-later（与 OSC 按钮同一漏洞）。
+-- mp.add_key_binding 走脚本段 input_MyMPC_playlist，优先级高于 input.conf 的 default 段，
+-- 所以能接管这些默认键；命令与默认绑定保持一致（不带 weak）。
+local function bind_switch(key, name, cmd)
+    mp.add_key_binding(key, name, function()
+        save_watch_later_before_switch()
+        mp.commandv(cmd)
+    end)
+end
+
+bind_switch(">",            "kb-next",       "playlist-next")
+bind_switch("<",            "kb-prev",       "playlist-prev")
+bind_switch("ENTER",        "kb-enter-next", "playlist-next")
+bind_switch("NEXT",         "kb-next-key",   "playlist-next")
+bind_switch("PREV",         "kb-prev-key",   "playlist-prev")
+bind_switch("MBTN_FORWARD", "kb-mbtn-next",  "playlist-next")
+bind_switch("MBTN_BACK",    "kb-mbtn-prev",  "playlist-prev")

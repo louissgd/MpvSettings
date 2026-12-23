@@ -91,8 +91,11 @@ public sealed class SettingsDraft : ObservableObject
     internal static readonly string[] HdrSdrLabels = { "关闭（默认）", "0.5", "0.6", "0.8", "1.0" };
     internal static readonly string[] LevelsValues = { "full", "limited" };
     internal static readonly string[] LevelsLabels = { "PC 0–255（默认）", "TV 16–235" };
-    internal static readonly string[] ChannelsValues = { "auto", "auto-safe", "stereo", "mono" };
-    internal static readonly string[] ChannelsLabels = { "auto（默认）", "auto-safe", "stereo", "mono" };
+    // 1.2.3：补 5.1 / 7.1 两个显式布局。共享模式（audio-exclusive=no）下系统混音器仍按扬声器
+    // 布局降到 2ch；只有配合独占输出（audio-exclusive=yes）才把多声道原样送声卡
+    // （2026-12-20 真 mpv 实测 Realtek USB 扬声器：7.1→8ch s32、5.1→6ch s32、共享→2ch float）。
+    internal static readonly string[] ChannelsValues = { "auto", "auto-safe", "stereo", "mono", "5.1", "7.1" };
+    internal static readonly string[] ChannelsLabels = { "auto（默认）", "auto-safe", "stereo", "mono", "5.1（6 声道）", "7.1（8 声道）" };
     // 只保留 jpg / png：WebP、AVIF、JXL 都依赖 libwebp / libaom / libsvtav1 / libjxl
     // 这些外部编码库，2026-11-16 起 mpv 构建里已全部裁掉（只当播放器用）。
     // 盘上还留着旧值时按 jpg 显示，保存时由 WritePlanBuilder 纠回 jpg。
@@ -175,6 +178,8 @@ public sealed class SettingsDraft : ObservableObject
     // 而不是视频 100%。MyMPC_ui.lua 在第一个 file-loaded 之后才把该属性翻成 no，
     // 首集照常按视频尺寸开窗，之后手动拖过的窗口尺寸在 playlist-next / prev 时保留。
     private bool _keepWindowSize;
+    // 1.2.3：窗口置顶（mpv.conf: ontop）。默认关；只控制启动时窗口是否置顶，图钉按钮运行时切换不写盘。
+    private bool _alwaysOnTop;
     // 1.1.6：中文文本字幕编码兜底。mpv 的 uchardet 会把本机的 GBK SSA 误判成 BIG5，
     // iconv 转换失败后按 UTF-8-BROKEN 显示就是乱码。写 sub-codepage=gb18030 后，
     // mpv 仍先认 BOM 与合法 UTF-8，只对非 UTF-8 文本字幕用 GB18030 解码。
@@ -276,6 +281,10 @@ public sealed class SettingsDraft : ObservableObject
     private int _presetIndex = 4;
     private int _audioChannelsIndex; private bool _audioChannelsCustom;
     private string[] _audioChannelsOptions = ChannelsLabels;
+    // 1.2.3：独占输出（mpv.conf: audio-exclusive）。出厂默认关（= 不写，mpv 原生默认 no）。
+    // 打开后写 yes，配合声道输出 5.1 / 7.1 才能绕过系统混音器拿到原始多声道；
+    // 独占期间设备被本进程占用，其它程序会静音。NVIDIA HDMI 驱动通常拒绝独占。
+    private bool _audioExclusive;
 
     // ---------------- 页 D · 截图 ----------------
     private int _shotFormatIndex; private bool _shotFormatCustom; private string[] _shotFormatOptions = FormatLabels;
@@ -364,6 +373,8 @@ public sealed class SettingsDraft : ObservableObject
     public string[] FsClockOptions { get => FsClockLabels; }
     /// <summary>切集沿用当前窗口大小。出厂默认关；开启后 Lua 在首集加载后把 auto-window-resize 翻成 no。</summary>
     public bool KeepWindowSize { get => _keepWindowSize; set => Set(ref _keepWindowSize, value); }
+    /// <summary>1.2.3：窗口置顶（mpv.conf: ontop）。默认关；独立开关，与改版 OSC 右上角图钉（只切运行时 ontop）互不写盘。</summary>
+    public bool AlwaysOnTop { get => _alwaysOnTop; set => Set(ref _alwaysOnTop, value); }
     /// <summary>非 UTF-8 文本字幕优先按 GB18030 解码（mpv.conf: sub-codepage）。</summary>
     public bool SubCodepage { get => _subCodepage; set => Set(ref _subCodepage, value); }
     /// <summary>sub-codepage 是预设之外的值，禁止覆盖用户手工设置。</summary>
@@ -735,6 +746,8 @@ public sealed class SettingsDraft : ObservableObject
     public int AudioChannelsIndex { get => _audioChannelsIndex; set => Set(ref _audioChannelsIndex, value); }
     public bool AudioChannelsCustom { get => _audioChannelsCustom; set => Set(ref _audioChannelsCustom, value); }
     public string[] AudioChannelsOptions { get => _audioChannelsOptions; set => Set(ref _audioChannelsOptions, value); }
+    /// <summary>1.2.3：独占输出（mpv.conf: audio-exclusive），默认关。</summary>
+    public bool AudioExclusive { get => _audioExclusive; set => Set(ref _audioExclusive, value); }
     #endregion
 
     #region 属性（页 D）
@@ -943,6 +956,8 @@ public sealed class SettingsDraft : ObservableObject
         FsClock = fsi > 0;
         // 切集沿用窗口大小：只有显式 yes 才算开启；缺键按出厂「关闭」
         KeepWindowSize = string.Equals(o.Get("keep_window_size", "no"), "yes", StringComparison.OrdinalIgnoreCase);
+        // 1.2.3：窗口置顶。只有显式 yes 才算开启；缺键按出厂「关闭」（mpv 原生默认 no）
+        AlwaysOnTop = ParseBool(m.Get("ontop", "no"), false);
         // 1.1.0：脚本存在即改版 OSC 生效（用户脚本同名 osc.lua 会压过 mpv 内置脚本）。
         CustomOsc = File.Exists(s.Locator.OscLua);
         // 1.1.3：显示更多信息。只有显式写 mediainfo=no 才算关闭；缺键按出厂默认「开启」
@@ -1110,6 +1125,8 @@ public sealed class SettingsDraft : ObservableObject
         PresetIndex = preset;
         ResolveCombo(ChannelsValues, ChannelsLabels, m.Get("audio-channels", "auto"),
             v => AudioChannelsOptions = v, v => AudioChannelsCustom = v, v => AudioChannelsIndex = v);
+        // 1.2.3：独占输出。只有显式 yes 才算开启；缺键按出厂「关闭」（mpv 原生默认 no）
+        AudioExclusive = ParseBool(m.Get("audio-exclusive", "no"), false);
 
         // ---- 页 D ----
         // 盘上若是已不再支持的格式（webp / avif / jxl），一律按 jpg 显示：
@@ -1161,7 +1178,7 @@ public sealed class SettingsDraft : ObservableObject
         Deinterlace = true; LoopModeIndex = 0; AutoPlaylist = true; SavePosition = false; SkipDiscMenu = false;
         CloseAfterPlay = true;
         SubsMatchOsLanguage = true; SubsFallbackForced = false; SubAutoReload = true; OsdProgress = true; CustomOsc = true;
-        FsClock = true; FsClockPosIndex = 1; KeepWindowSize = false; SubCodepage = true; SubCodepageCustom = false; // 1.1.6 出厂默认：全屏系统时间开+左上角、切集沿用窗口关闭、字幕 GB18030 兜底
+        FsClock = true; FsClockPosIndex = 1; KeepWindowSize = false; AlwaysOnTop = false; SubCodepage = true; SubCodepageCustom = false; // 1.1.6 出厂默认：全屏系统时间开+左上角、切集沿用窗口关闭、字幕 GB18030 兜底；1.2.3 窗口置顶默认关
         OscInfo = true;
         SubFont = "Microsoft YaHei"; SubColor = "#FFFFFFFF";
         SubFontSize = 48; SubLineSpacing = 0; SubBold = false; SubItalic = false;
@@ -1201,6 +1218,7 @@ public sealed class SettingsDraft : ObservableObject
         AfEnabled = true; BassMaxEnabled = true; VolumeCap100 = true; ExternalAudioAuto = true;
         Bass = 2.0; Treble = 2.0; Drive = 1.0; PresetIndex = 4;
         AudioChannelsOptions = ChannelsLabels; AudioChannelsCustom = false; AudioChannelsIndex = 0;
+        AudioExclusive = false;   // 1.2.3 出厂默认：独占输出关
     }
 
     private void SetScreenshotDefaults()

@@ -67,6 +67,8 @@ public sealed class ConfigLocator
     /// <summary>杜比视界硬解兜底：零拷贝默认下给 DV 片源回退 auto-copy（2026-11-24 新增）。</summary>
     public string DolbyVisionConf => Join("dolby-vision.conf");
     public string CacheDir => Join("cache");
+    /// <summary>1.2.3：mpv 播放进度条目目录（默认 &lt;ConfigDir&gt;\watch_later，每个文件一条 start=…）。</summary>
+    public string WatchLaterDir => Join("watch_later");
     public string ScriptsDir => Join("scripts");
 
     /// <summary>阶段 ⑦ 起由 EXE 独占生成 / 管理的 Lua 脚本（整文件写，不做 diff）。</summary>
